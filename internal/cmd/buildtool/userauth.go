@@ -20,10 +20,10 @@ import (
 
 const (
 	// userauthCrate is the cargo package producing the staticlib.
-	userauthCrate = "ooniprobe-ffi"
+	userauthCrate = "ooniprobe-passport"
 
 	// userauthLibName is the name of the staticlib we install.
-	userauthLibName = "libuniffi_ooniprobe.a"
+	userauthLibName = "libpassport.a"
 
 	// userauthHeaderName is the name of the FFI header we install.
 	userauthHeaderName = "ooniprobe_userauth.h"
@@ -42,7 +42,7 @@ const (
 	// (which pins nothing) and forget that the from-source path also
 	// needs its hash updated to match, since the mismatch only surfaces
 	// when someone actually builds with USERAUTH_FROM_SOURCE=1.
-	userauthSourceSHA256 = "9fe305e6f0deddd4d8a2a859a1806829315e8dc448885a7a184a4bc1c6f8c3c0"
+	// userauthSourceSHA256 = "9fe305e6f0deddd4d8a2a859a1806829315e8dc448885a7a184a4bc1c6f8c3c0"
 
 	// userauthFromSourceEnv, when set to "1", makes the userauth subcommand build the
 	// staticlib from source instead of downloading the prebuilt bundle.
@@ -148,11 +148,23 @@ func userauthBuildStaticlib(deps buildtoolmodel.Dependencies, goos, goarch strin
 	restore := cdepsMustChdir(work)
 	defer restore()
 
+	/*
 	tarball := "v" + userauthVersion + ".tar.gz"
 	cdepsMustFetch("https://github.com/ooni/ooniprobe-rs/archive/" + tarball)
 	deps.VerifySHA256(userauthSourceSHA256, tarball) // must be mockable
 	must.Run(log.Log, "tar", "-xf", tarball)
 	_ = deps.MustChdir("ooniprobe-rs-" + userauthVersion) // must be mockable
+	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to resolve Windows build regressions introduced in Rust 1.100.0
+	const (
+		commitHash = "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
+		sha256     = "40ad63c65efdb9cf572c86c55fbd90200e2043c026e3c1d4d50bd85a9d940485"
+		dirName    = "ooni-ooniprobe-rs-bdd9e3f"
+	)
+	tarball := commitHash
+	cdepsMustFetch("https://codeload.github.com/ooni/ooniprobe-rs/legacy.tar.gz/" + tarball)
+	deps.VerifySHA256(sha256, tarball)
+	must.Run(log.Log, "tar", "-xf", tarball)
+	_ = deps.MustChdir(dirName)
 
 	rustTarget := userauthRustTarget(goos, goarch)
 	libdir := filepath.Join("target", "release")

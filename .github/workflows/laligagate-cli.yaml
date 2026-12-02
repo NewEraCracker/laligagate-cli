@@ -32,13 +32,12 @@ jobs:
 
       - name: Cross-compile userauth
         env:
-          RUSTUP_TOOLCHAIN: "1.99.1"
           USERAUTH_FROM_SOURCE: "1"
           USERAUTH_RUST_TARGET: "x86_64-pc-windows-gnu"
         run: |
           go run ./internal/cmd/buildtool linux userauth
           mv ./internal/userauth/lib/linux ./internal/userauth/lib/windows
-          x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd internal/userauth/lib/windows/x86_64/libuniffi_ooniprobe.a
+          x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd internal/userauth/lib/windows/x86_64/libpassport.a
 
       - name: Build Windows executables
         env:
