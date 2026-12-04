@@ -13,7 +13,7 @@ Monitors TCP connectivity to specific Cloudflare IPv4 addresses on ports `8880` 
 
 1. **Continuous Monitoring:** Monitors the first nine addresses of `188.114.96.0/24` and `188.114.97.0/24`.
 2. **Sequential Reachability Checks:** Tests TCP reachability sequentially (Port `8880`, then `8443`) and logs round-trip time (RTT) and timestamps to the console.
-3. **Fallback Scan & OONI Probe:** On any initial timeout/failure, scans configured IPv4 prefixes and runs OONI Probe website tests (`http://<IP>`) for any non-blacklisted, unreachable hosts.
+3. **Fallback Scan & OONI Probe:** After three consecutive timeouts, scans configured IPv4 prefixes and runs OONI Probe website tests (`http://<IP>`) for any non-blacklisted, unreachable hosts.
 
 ## Interpretation & Limitations
 
@@ -21,7 +21,7 @@ Monitors TCP connectivity to specific Cloudflare IPv4 addresses on ports `8880` 
 * **Network Specifics:** Results are vantage-point specific (ISP, routing, location). A failure proves that a specific path to a shared IP was blocked, not that a specific website was targeted.
 * **Methodology:** OONI tests are distinct from TCP checks and follow OONI's specific measurement methodology.
 * **Protocol:** OONI inputs use `http://<IP>`; these are not HTTPS checks.
-* **Trigger:** A single timeout triggers the fallback scan by design to capture the onset of match-time blocking; it is not evidence of a total outage.
+* **Trigger:** Three consecutive timeouts initiate the fallback scan by design to capture sustained match-time blocking; it is not evidence of a total outage.
 
 ## Compliance
 

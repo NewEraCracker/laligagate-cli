@@ -28,8 +28,8 @@
  * 1. Monitors the first nine addresses of 188.114.96.0/24 and 188.114.97.0/24.
  * 2. Tests reachability sequentially (Port 8880, then 8443) and logs RTT and
  *    timestamps to the console.
- * 3. On any initial failure, it scans configured IPv4 prefixes and runs
- *    OONI Probe website tests (http://<IP>) for any non-blacklisted,
+ * 3. After three consecutive timeouts, it scans configured IPv4 prefixes and
+ *    runs OONI Probe website tests (http://<IP>) for any non-blacklisted,
  *    unreachable hosts.
  *
  * Interpretation & Limitations:
@@ -42,8 +42,8 @@
  * - Methodology: OONI tests are distinct from TCP checks and follow OONI's
  *   specific measurement methodology.
  * - Protocol: OONI inputs use http://<IP>; these are not HTTPS checks.
- * - Trigger: A single timeout triggers the fallback scan by design to capture
- *   the onset of match-time blocking; it is not evidence of a total outage.
+ * - Trigger: Three consecutive timeouts initiate the fallback scan by design to
+ *   capture sustained match-time blocking; it is not evidence of a total outage.
  *
  * Compliance:
  * Intended for non-exploitative reachability measurement in line with
@@ -275,6 +275,52 @@ func sortFunction(a, b string) int {
 		return cmp
 	}
 	return strings.Compare(a, b)
+}
+
+/*
+ * classifyNetError maps verbose Go dial errors into concise OONI-style failure
+ * strings (df-007-errors) without external dependencies.
+ *
+ * @param err The error returned by a network dial operation.
+ * @returns A short failure string (e.g., "network_unreachable") or empty string if nil.
+ */
+func classifyNetError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return "interrupted"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "generic_timeout_error"
+	}
+
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection_refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection_reset"
+	case errors.Is(err, syscall.ECONNABORTED):
+		return "connection_aborted"
+	case errors.Is(err, syscall.ENETUNREACH):
+		return "network_unreachable"
+	case errors.Is(err, syscall.EHOSTUNREACH):
+		return "host_unreachable"
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+		return "permission_denied"
+	}
+
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) {
+		return "unknown_failure: " + sysErr.Err.Error()
+	}
+
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "unknown_failure: " + opErr.Err.Error()
+	}
+
+	return "unknown_failure: " + err.Error()
 }
 
 /*
@@ -513,10 +559,22 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 			if _, blocked := blacklist[ip]; blocked {
 				return nil
 			}
-			if _, ok, _ := isCloudflareReachable(ctx, ip, timeout); !ok && ctx.Err() == nil {
-				mu.Lock()
-				addresses = append(addresses, ip)
-				mu.Unlock()
+			if _, ok, err := isCloudflareReachable(ctx, ip, timeout); !ok && ctx.Err() == nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					mu.Lock()
+					addresses = append(addresses, ip)
+					mu.Unlock()
+				} else if err != nil {
+					// Treat only timeouts as blocks; record non-timeout socket errors (e.g., local
+					// network drops) without queuing OONI probes to avoid false positives.
+					// Note: Revisit if ISP middleboxes shift from silent drops to active RSTs/ICMPs.
+					mu.Lock()
+					if firstBatchErr == nil {
+						firstBatchErr = err
+					}
+					mu.Unlock()
+					fmt.Fprintf(os.Stderr, "[%s] Error probing %s: %s\n", timestamp(), ip, classifyNetError(err))
+				}
 			}
 			return nil
 		})
@@ -583,7 +641,8 @@ func run() error {
 	 * to a fully idle state and keeps the Windows vCPU active enough to avoid
 	 * hypervisor idle-wakeup latency and maintain 1 ms timer resolution.
 	 */
-	if runtime.GOOS == "windows" {
+	isTesting := flag.Lookup("test.v") != nil
+	if runtime.GOOS == "windows" && !isTesting {
 		go func() {
 			for {
 				// A sleep interval shorter than the runtime's osRelaxMinNS (60ms)
@@ -649,6 +708,7 @@ func run() error {
 
 	const probeTimeout = 650 * time.Millisecond
 	basePrefixes := []string{"188.114.96.", "188.114.97."}
+	consecutiveTimeouts := 0
 
 	for {
 		for _, baseIP := range basePrefixes {
@@ -668,6 +728,7 @@ func run() error {
 				}
 
 				if ok {
+					consecutiveTimeouts = 0
 					fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
 				} else {
 					// Granular Error Reporting: Distinguish timeout from other failures
@@ -681,20 +742,24 @@ func run() error {
 						// branch is only entered when neither port times out. If ISP middleboxes ever
 						// shift from silent packet drops to active TCP RSTs or ICMP unreachables on
 						// both ports simultaneously, this condition will need to be reviewed.
-						fmt.Fprintf(os.Stderr, "[%s] Error: %v\n", timestamp(), err)
+						consecutiveTimeouts = 0
+						fmt.Fprintf(os.Stderr, "[%s] Error from %s: %s\n", timestamp(), targetIP, classifyNetError(err))
 					} else {
+						consecutiveTimeouts++
 						fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out\n", timestamp(), targetIP)
 
 						// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
-						if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
-							if errors.Is(err, context.Canceled) {
-								fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
-								return nil
+						if consecutiveTimeouts >= 3 {
+							if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
+								if errors.Is(err, context.Canceled) {
+									fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
+									return nil
+								}
+								return fmt.Errorf("fatal error during fallback scan: %w", err)
 							}
-							return fmt.Errorf("fatal error during fallback scan: %w", err)
+							// Exit the monitoring loop after the fallback scan completes
+							return nil
 						}
-						// Exit the monitoring loop after the fallback scan completes
-						return nil
 					}
 				}
 
