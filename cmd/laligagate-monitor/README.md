@@ -6,7 +6,7 @@ Monitors TCP connectivity to specific Cloudflare IPv4 addresses on ports `8880` 
 
 * **`ooniprobe` CLI binary** (`ooniprobe.exe` on Windows) must be located in one of the following:
   * The same directory as this executable
-  * The current working directory
+  * The current working directory (with `--unsafe`)
   * Your system `PATH`
 
 ## Workflow

@@ -10,7 +10,7 @@
  *
  * Prerequisite: Requires the `ooniprobe` CLI binary (`ooniprobe.exe` on Windows)
  * to be located in the same directory as this executable, in the current
- * working directory, or available in the system PATH.
+ * working directory (with `--unsafe`), or available in the system PATH.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -72,6 +72,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -89,6 +90,53 @@ import (
 	"syscall"
 	"time"
 )
+
+// Global variable to hold the resolved path to the OONI binary
+var probePath string
+
+/*
+ * resolveProbePath finds the ooniprobe binary once at startup.
+ * It prioritizes the bundled binary alongside the executable, falling back to the system PATH.
+ * If unsafe is true, it also checks the current working directory.
+ *
+ * @param unsafe Whether to allow searching for the binary in the current working directory.
+ * @returns An error if the binary cannot be located, otherwise null.
+ */
+func resolveProbePath(unsafe bool) error {
+	// On Windows the binary is called ooniprobe.exe, while on all other platforms it's simply ooniprobe
+	ooniBin := "ooniprobe"
+	if runtime.GOOS == "windows" {
+		ooniBin = "ooniprobe.exe"
+	}
+
+	// 1. Priority: Binary bundled alongside the executable
+	if exePath, err := os.Executable(); err == nil {
+		bundledPath := filepath.Join(filepath.Dir(exePath), ooniBin)
+		if info, err := os.Stat(bundledPath); err == nil && !info.IsDir() {
+			probePath = bundledPath
+			return nil
+		}
+	}
+
+	// 2. Unsafe Option: Check CWD (useful for 'go run' or local dev)
+	if unsafe {
+		if info, err := os.Stat(ooniBin); err == nil && !info.IsDir() {
+			absPath, err := filepath.Abs(ooniBin)
+			if err == nil {
+				probePath = absPath
+				return nil
+			}
+		}
+	}
+
+	// 3. Fallback: Use LookPath to find the binary in the system PATH
+	path, err := exec.LookPath(ooniBin)
+	if err != nil {
+		return fmt.Errorf("ooniprobe binary not found (try --unsafe if it is in your current directory): %w", err)
+	}
+	probePath = path
+	return nil
+}
 
 /*
  * delay waits for the given duration or returns early if the context is canceled.
@@ -114,13 +162,15 @@ func delay(ctx context.Context, d time.Duration) bool {
  * IPv6 brackets are stripped and re-added by net.JoinHostPort, so both
  * bracketed and bare IPv6 addresses are handled.
  *
+ * Returns the error to allow the caller to distinguish failure types.
+ *
  * @param ctx Context used to cancel the connection attempt.
  * @param hostname IP address or hostname (IPv6 brackets are stripped).
  * @param port TCP port to connect to.
  * @param timeout Timeout for the connection attempt.
  * @returns Round-trip time in ms and true if reachable, otherwise 0 and false.
  */
-func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, timeout time.Duration) (int64, bool) {
+func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, timeout time.Duration) (int64, bool, error) {
 	host := strings.Trim(hostname, "[]") // IPv6 Fix
 	address := net.JoinHostPort(host, strconv.Itoa(port))
 
@@ -132,12 +182,12 @@ func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, t
 
 	conn, err := dialer.DialContext(dialCtx, "tcp", address)
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
 	conn.Close()
 
 	rtt := max(1, time.Since(startedAt).Milliseconds())
-	return rtt, true
+	return rtt, true, nil
 }
 
 /*
@@ -147,19 +197,26 @@ func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, t
  * Connections are attempted sequentially; if the first port times out, total
  * execution time can reach up to 2x the timeout value.
  *
+ * Joins errors from both port attempts when both fail.
+ *
  * @param ctx Context used to cancel the probe.
  * @param hostname IP address or hostname.
  * @param timeout Timeout per port attempt.
  * @returns Round-trip time in ms of the first reachable port and true, otherwise 0 and false.
  */
-func isCloudflareReachable(ctx context.Context, hostname string, timeout time.Duration) (int64, bool) {
-	if ms, ok := isCloudflareReachableImpl(ctx, hostname, 8880, timeout); ok {
-		return ms, true
+func isCloudflareReachable(ctx context.Context, hostname string, timeout time.Duration) (int64, bool, error) {
+	ms, ok, err8880 := isCloudflareReachableImpl(ctx, hostname, 8880, timeout)
+	if ok {
+		return ms, true, nil
 	}
 	if ctx.Err() != nil {
-		return 0, false
+		return 0, false, ctx.Err()
 	}
-	return isCloudflareReachableImpl(ctx, hostname, 8443, timeout)
+	ms, ok, err8443 := isCloudflareReachableImpl(ctx, hostname, 8443, timeout)
+	if ok {
+		return ms, true, nil
+	}
+	return 0, false, errors.Join(err8880, err8443)
 }
 
 /*
@@ -246,6 +303,8 @@ var unsafeHostChars = regexp.MustCompile(`[^a-zA-Z0-9.:_-]`)
  * Uses a temporary OONI home directory that is deleted afterwards, unless
  * dirParam is provided by the caller.
  *
+ * Uses the globally resolved probePath.
+ *
  * @param ctx Context used to cancel the OONI runs.
  * @param hosts Hosts to test; unsafe characters are removed.
  * @param dirParam The OONI home directory, or empty to create a temporary one.
@@ -259,11 +318,7 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 	// Use provided directory or create a unique temporary one to isolate OONI configuration and data
 	dir := dirParam
 	if dir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		tmpDir, err := os.MkdirTemp(cwd, "ooni-")
+		tmpDir, err := os.MkdirTemp("", "ooni-")
 		if err != nil {
 			return err
 		}
@@ -277,29 +332,8 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 		"OONI_HOME="+dir,
 	)
 
-	// On Windows the binary is called ooniprobe.exe, while on all other platforms it's simply ooniprobe
-	ooniBin := "ooniprobe"
-	if runtime.GOOS == "windows" {
-		ooniBin = "ooniprobe.exe"
-	}
-
-	// Prefer an ooniprobe binary located alongside this executable, then in the current directory, before falling back to PATH
-	var candidates []string
-	if exePath, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(exePath), ooniBin))
-	}
-	if localPath, err := filepath.Abs(ooniBin); err == nil {
-		candidates = append(candidates, localPath)
-	}
-	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			ooniBin = candidate
-			break
-		}
-	}
-
 	run := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, ooniBin, args...)
+		cmd := exec.CommandContext(ctx, probePath, args...)
 		cmd.Env = env
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -440,6 +474,8 @@ func timestamp() string {
  * on unreachable hosts, skipping blacklisted addresses. Each prefix is processed
  * in turn, and a temporary OONI directory is shared across all prefixes.
  *
+ * Preserves and returns the first batch error encountered.
+ *
  * @param ctx Context used to cancel the scan.
  * @param prefixes List of /24 prefixes to scan.
  * @param blacklist Addresses to skip.
@@ -447,12 +483,7 @@ func timestamp() string {
  * @returns An error if the scan was canceled or failed, otherwise nil.
  */
 func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[string]struct{}, timeout time.Duration) error {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-
-	dir, err := os.MkdirTemp(cwd, "ooni-")
+	dir, err := os.MkdirTemp("", "ooni-")
 	if err != nil {
 		return err
 	}
@@ -463,6 +494,8 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 	for i := range 256 {
 		octets[i] = i
 	}
+
+	var firstBatchErr error
 
 	for _, prefix := range prefixes {
 		if ctx.Err() != nil {
@@ -480,7 +513,7 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 			if _, blocked := blacklist[ip]; blocked {
 				return nil
 			}
-			if _, ok := isCloudflareReachable(ctx, ip, timeout); !ok && ctx.Err() == nil {
+			if _, ok, _ := isCloudflareReachable(ctx, ip, timeout); !ok && ctx.Err() == nil {
 				mu.Lock()
 				addresses = append(addresses, ip)
 				mu.Unlock()
@@ -495,6 +528,9 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 		if len(addresses) > 0 {
 			slices.SortFunc(addresses, sortFunction)
 			if err := runOoniBatch(ctx, addresses, dir); err != nil && !errors.Is(err, context.Canceled) {
+				if firstBatchErr == nil {
+					firstBatchErr = err
+				}
 				fmt.Fprintf(os.Stderr, "Caught: %v\n", err)
 			}
 		} else {
@@ -505,16 +541,27 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 		}
 	}
 
-	return nil
+	return firstBatchErr
 }
 
 /*
- * main is the entry point. It probes nine addresses in each of the two base
- * /24 blocks (18 total). On the first address that does not respond, it scans
- * every prefix in ips3 and runs OONI probes on unreachable hosts. Otherwise, it
- * repeats the loop indefinitely.
+ * run executes the primary monitoring workflow. It probes nine addresses in
+ * each of the two base /24 blocks (18 total). On the first address that fails
+ * to respond, it scans every prefix in ips3 and runs OONI probes on unreachable
+ * hosts. Otherwise, it repeats the loop indefinitely until interrupted.
+ *
+ * @returns An error if initialization or the fallback scan fails, otherwise nil.
  */
-func main() {
+func run() error {
+	// Enable CWD search to support local development and 'go run' scenarios
+	var unsafePath = flag.Bool("unsafe", false, "allow searching for ooniprobe in the current working directory")
+	flag.Parse()
+
+	// Resolve OONI binary once at the start
+	if err := resolveProbePath(*unsafePath); err != nil {
+		return fmt.Errorf("failed to resolve ooniprobe binary: %w", err)
+	}
+
 	/*
 	 * Ensure 1 ms timer resolution is active on Windows for accurate TCP RTT probes.
 	 *
@@ -582,7 +629,7 @@ func main() {
 		"188.114.96-97",
 	})
 	if err != nil {
-		log.Fatalf("Configuration error: %v", err)
+		return fmt.Errorf("configuration error: %w", err)
 	}
 	// Reverse to prioritize frequently observed IP ranges
 	slices.Reverse(ips3)
@@ -608,42 +655,66 @@ func main() {
 			for i := 0; i <= 8; i++ {
 				if ctx.Err() != nil {
 					fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
-					return
+					return nil
 				}
 
 				targetIP := baseIP + strconv.Itoa(i)
-				ms, ok := isCloudflareReachable(ctx, targetIP, probeTimeout)
+				ms, ok, err := isCloudflareReachable(ctx, targetIP, probeTimeout)
 
 				// If Ctrl+C was pressed during the probe, exit immediately instead of logging a false timeout
 				if ctx.Err() != nil {
 					fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
-					return
+					return nil
 				}
 
 				if ok {
 					fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
 				} else {
-					fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out\n", timestamp(), targetIP)
+					// Granular Error Reporting: Distinguish timeout from other failures
+					if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+						// Unlike the original Node.js implementation, which treated any connection
+						// failure as a block, non-timeout socket errors (such as local network drops
+						// or unreachable routes) are logged without triggering a fallback scan to
+						// avoid false positives.
+						//
+						// Note: Because isCloudflareReachable joins errors from both ports, this
+						// branch is only entered when neither port times out. If ISP middleboxes ever
+						// shift from silent packet drops to active TCP RSTs or ICMP unreachables on
+						// both ports simultaneously, this condition will need to be reviewed.
+						fmt.Fprintf(os.Stderr, "[%s] Error: %v\n", timestamp(), err)
+					} else {
+						fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out\n", timestamp(), targetIP)
 
-					// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
-					if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
-						if errors.Is(err, context.Canceled) {
-							fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
-							return
+						// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
+						if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
+							if errors.Is(err, context.Canceled) {
+								fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
+								return nil
+							}
+							return fmt.Errorf("fatal error during fallback scan: %w", err)
 						}
-						fmt.Fprintf(os.Stderr, "Fatal error during fallback scan: %v\n", err)
-						os.Exit(1)
+						// Exit the monitoring loop after the fallback scan completes
+						return nil
 					}
-					// Exit the monitoring loop after the fallback scan completes
-					return
 				}
 
 				// Maintain a steady monitoring interval to ensure stable reachability measurements
 				if !delay(ctx, 3*time.Second) {
 					fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
-					return
+					return nil
 				}
 			}
 		}
+	}
+}
+
+/*
+ * main is the entry point. It invokes run and exits with a non-zero status code
+ * if an unrecoverable error occurs after deferred cleanup completes.
+ */
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Fatal error: %v\n", err)
+		os.Exit(1)
 	}
 }
