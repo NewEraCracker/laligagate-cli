@@ -25,7 +25,7 @@ func TestLinuxStaticBuildAll(t *testing.T) {
 	}
 	userauthInc := filepath.Join(faketopdir, "internal", "userauth", "lib", "include")
 	/*
-	tarball := "v0.1.8.tar.gz"
+	tarball := "v0.1.9.tar.gz"
 	srcURL := "https://github.com/ooni/ooniprobe-rs/archive/" + tarball
 	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to resolve Windows build regressions introduced in Rust 1.100.0
 	tarball := "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
