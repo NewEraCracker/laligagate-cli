@@ -148,11 +148,23 @@ func userauthBuildStaticlib(deps buildtoolmodel.Dependencies, goos, goarch strin
 	restore := cdepsMustChdir(work)
 	defer restore()
 
+	/*
 	tarball := "v" + userauthVersion + ".tar.gz"
 	cdepsMustFetch("https://github.com/ooni/ooniprobe-rs/archive/" + tarball)
 	deps.VerifySHA256(userauthSourceSHA256, tarball) // must be mockable
 	must.Run(log.Log, "tar", "-xf", tarball)
 	_ = deps.MustChdir("ooniprobe-rs-" + userauthVersion) // must be mockable
+	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to resolve Windows build regressions introduced in Rust 1.100.0
+	const (
+		commitHash = "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
+		sha256     = "40ad63c65efdb9cf572c86c55fbd90200e2043c026e3c1d4d50bd85a9d940485"
+		dirName    = "ooni-ooniprobe-rs-bdd9e3f"
+	)
+	tarball := commitHash
+	cdepsMustFetch("https://codeload.github.com/ooni/ooniprobe-rs/legacy.tar.gz/" + tarball)
+	deps.VerifySHA256(sha256, tarball)
+	must.Run(log.Log, "tar", "-xf", tarball)
+	_ = deps.MustChdir(dirName)
 
 	rustTarget := userauthRustTarget(goos, goarch)
 	libdir := filepath.Join("target", "release")
