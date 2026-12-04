@@ -18,12 +18,8 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 	}
 	incdir := filepath.Join(faketopdir, "internal", "userauth", "lib", "include")
 	header := filepath.Join(incdir, "ooniprobe_userauth.h")
-	/*
-	tarball := "v0.1.8.tar.gz"
+	tarball := "v0.1.9.tar.gz"
 	srcURL := "https://github.com/ooni/ooniprobe-rs/archive/" + tarball
-	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to resolve Windows build regressions introduced in Rust 1.100.0
-	tarball := "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
-	srcURL := "https://codeload.github.com/ooni/ooniprobe-rs/legacy.tar.gz/" + tarball
 
 	// cbindgen returns the header generation command, which does not vary
 	cbindgen := []string{
@@ -271,12 +267,12 @@ func TestUserauthDownloadPrebuilt(t *testing.T) {
 		Env: []string{},
 		Argv: []string{
 			"curl", "-fsSLO",
-			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.8/staticlib.tar.gz",
+			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.9/passport-staticlib.tar.gz",
 		},
 	}, {
 		Env: []string{},
 		Argv: []string{
-			"tar", "-xzf", "staticlib.tar.gz", "-C",
+			"tar", "-xzf", "passport-staticlib.tar.gz", "-C",
 			filepath.Join(faketopdir, "internal", "userauth"),
 		},
 	}}
