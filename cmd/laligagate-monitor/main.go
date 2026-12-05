@@ -620,6 +620,10 @@ func run() error {
 		return fmt.Errorf("failed to resolve ooniprobe binary: %w", err)
 	}
 
+	// Intercept SIGINT (Ctrl+C) and SIGTERM for clean shutdown and temp directory removal
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	/*
 	 * Ensure 1 ms timer resolution is active on Windows for accurate TCP RTT probes.
 	 *
@@ -644,17 +648,20 @@ func run() error {
 	isTesting := flag.Lookup("test.v") != nil
 	if runtime.GOOS == "windows" && !isTesting {
 		go func() {
+			// A sleep interval shorter than the runtime's osRelaxMinNS (60ms)
+			// keeps the process active enough to prevent the resolution drop.
+			ticker := time.NewTicker(15 * time.Millisecond)
+			defer ticker.Stop()
+
 			for {
-				// A sleep interval shorter than the runtime's osRelaxMinNS (60ms)
-				// keeps the process active enough to prevent the resolution drop.
-				time.Sleep(15 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
 			}
 		}()
 	}
-
-	// Intercept SIGINT (Ctrl+C) and SIGTERM for clean shutdown and temp directory removal
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// IPv4 Cloudflare /24 prefixes from hayahora.futbol
 	ips3, err := expandPrefixes([]string{
