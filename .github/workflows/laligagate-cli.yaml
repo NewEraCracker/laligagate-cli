@@ -6,7 +6,7 @@ name: laligagate-cli
 on:
   push:
     branches:
-      - "laligagate-cli"
+      - "laligagate-cli*"
   workflow_dispatch:
 
 jobs:
@@ -44,7 +44,8 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: "1"
-          CGO_LDFLAGS: "-lpthread"
+          CGO_CFLAGS: "-D_WIN32_WINNT=0x0602"
+          CGO_LDFLAGS: "-lpthread -Wl,--major-os-version,6,--minor-os-version,2,--major-subsystem-version,6,--minor-subsystem-version,2"
           CC: "x86_64-w64-mingw32-gcc"
         run: |
           go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe-windows-amd64.exe ./cmd/ooniprobe
