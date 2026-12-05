@@ -653,7 +653,7 @@ func run() error {
 			ticker := time.NewTicker(15 * time.Millisecond)
 			defer ticker.Stop()
 
-			for {
+			for ctx.Err() == nil {
 				select {
 				case <-ctx.Done():
 					return
