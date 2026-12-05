@@ -280,6 +280,20 @@ func sortFunction(a, b string) int {
 }
 
 /*
+ * Windows Sockets (Winsock) error codes defined explicitly so classifyNetError
+ * can match Windows network failures on any build target without OS-specific
+ * build tags.
+ */
+const (
+	wsaEACCES       = syscall.Errno(10013)
+	wsaENETUNREACH  = syscall.Errno(10051)
+	wsaECONNABORTED = syscall.Errno(10053)
+	wsaECONNRESET   = syscall.Errno(10054)
+	wsaECONNREFUSED = syscall.Errno(10061)
+	wsaEHOSTUNREACH = syscall.Errno(10065)
+)
+
+/*
  * classifyNetError maps verbose Go dial errors into concise OONI-style failure
  * strings (df-007-errors) without external dependencies.
  *
@@ -298,17 +312,17 @@ func classifyNetError(err error) string {
 	}
 
 	switch {
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, wsaECONNREFUSED):
 		return "connection_refused"
-	case errors.Is(err, syscall.ECONNRESET):
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, wsaECONNRESET):
 		return "connection_reset"
-	case errors.Is(err, syscall.ECONNABORTED):
+	case errors.Is(err, syscall.ECONNABORTED), errors.Is(err, wsaECONNABORTED):
 		return "connection_aborted"
-	case errors.Is(err, syscall.ENETUNREACH):
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, wsaENETUNREACH):
 		return "network_unreachable"
-	case errors.Is(err, syscall.EHOSTUNREACH):
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, wsaEHOSTUNREACH):
 		return "host_unreachable"
-	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+	case errors.Is(err, os.ErrPermission), errors.Is(err, wsaEACCES): // Covers EACCES, EPERM, ERROR_ACCESS_DENIED, and WSAEACCES
 		return "permission_denied"
 	}
 
@@ -713,6 +727,7 @@ func run(unsafe bool) error {
 		"172.67.200.230": {},
 	}
 
+	const maxConfirmAttempts = 3
 	const probeTimeout = 650 * time.Millisecond
 	basePrefixes := []string{"188.114.96.", "188.114.97."}
 
@@ -723,72 +738,52 @@ func run(unsafe bool) error {
 					fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
 					return nil
 				}
-
 				targetIP := baseIP + strconv.Itoa(i)
-				ms, ok, err := isCloudflareReachable(ctx, targetIP, probeTimeout)
 
-				// If Ctrl+C was pressed during the probe, exit immediately instead of logging a false timeout
-				if ctx.Err() != nil {
-					fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
-					return nil
-				}
+				for attempt := 1; attempt <= maxConfirmAttempts && ctx.Err() == nil; attempt++ {
+					ms, ok, err := isCloudflareReachable(ctx, targetIP, probeTimeout)
 
-				if ok {
-					fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
-				} else {
-					// Granular Error Reporting: Distinguish timeout from other failures
-					if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-						// Unlike the original Node.js implementation, which treated any connection
-						// failure as a block, non-timeout socket errors (such as local network drops
-						// or unreachable routes) are logged without triggering a fallback scan to
-						// avoid false positives.
-						//
-						// Note: Because isCloudflareReachable joins errors from both ports, this
-						// branch is only entered when neither port times out. If ISP middleboxes ever
-						// shift from silent packet drops to active TCP RSTs or ICMP unreachables on
-						// both ports simultaneously, this condition will need to be reviewed.
-						fmt.Fprintf(os.Stderr, "[%s] Error from %s: %s\n", timestamp(), targetIP, classifyNetError(err))
+					// If Ctrl+C was pressed during the probe, exit immediately instead of logging a false timeout
+					if ctx.Err() != nil {
+						fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
+						return nil
+					}
+					if ok {
+						fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
+						break
 					} else {
-						const maxConfirmAttempts = 3
-						confirmed := 1
-						fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out (%d/%d)\n", timestamp(), targetIP, confirmed, maxConfirmAttempts)
+						// Granular Error Reporting: Distinguish timeout from other failures
+						if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+							// Unlike the original Node.js implementation, which treated any connection
+							// failure as a block, non-timeout socket errors (such as local network drops
+							// or unreachable routes) are logged without triggering a fallback scan to
+							// avoid false positives.
+							//
+							// Note: Because isCloudflareReachable joins errors from both ports, this
+							// branch is only entered when neither port times out. If ISP middleboxes ever
+							// shift from silent packet drops to active TCP RSTs or ICMP unreachables on
+							// both ports simultaneously, this condition will need to be reviewed.
+							fmt.Fprintf(os.Stderr, "[%s] Error from %s: %s\n", timestamp(), targetIP, classifyNetError(err))
+							break
+						} else {
+							fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out (%d/%d)\n", timestamp(), targetIP, attempt, maxConfirmAttempts)
 
-						for confirmed < maxConfirmAttempts && ctx.Err() == nil {
+							if attempt >= maxConfirmAttempts {
+								// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
+								if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
+									if errors.Is(err, context.Canceled) {
+										fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
+										return nil
+									}
+									return fmt.Errorf("fatal error during fallback scan: %w", err)
+								}
+								// Exit the monitoring loop after the fallback scan completes
+								return nil
+							}
 							if !delay(ctx, 3*time.Second) {
 								fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
 								return nil
 							}
-							ms, retryOK, retryErr := isCloudflareReachable(ctx, targetIP, probeTimeout)
-							if ctx.Err() != nil {
-								fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
-								return nil
-							}
-							if retryOK {
-								fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
-								break
-							}
-							if retryErr != nil && !errors.Is(retryErr, context.DeadlineExceeded) {
-								// Treat only timeouts as blocks; record non-timeout socket errors (e.g., local
-								// network drops) without queuing OONI probes to avoid false positives.
-								// Note: Revisit if ISP middleboxes shift from silent drops to active RSTs/ICMPs.
-								fmt.Fprintf(os.Stderr, "[%s] Error from %s: %s\n", timestamp(), targetIP, classifyNetError(retryErr))
-								break
-							}
-							confirmed++
-							fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out (%d/%d)\n", timestamp(), targetIP, confirmed, maxConfirmAttempts)
-						}
-
-						if confirmed >= maxConfirmAttempts {
-							// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
-							if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
-								if errors.Is(err, context.Canceled) {
-									fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
-									return nil
-								}
-								return fmt.Errorf("fatal error during fallback scan: %w", err)
-							}
-							// Exit the monitoring loop after the fallback scan completes
-							return nil
 						}
 					}
 				}
