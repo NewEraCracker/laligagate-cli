@@ -99,7 +99,7 @@ var probePath string
  * It prioritizes the bundled binary alongside the executable, falling back to the system PATH.
  * If unsafe is true, it also checks the current working directory.
  *
- * @param unsafe Whether to allow searching for the binary in the current working directory.
+ * @param unsafe Whether to allow searching for the ooniprobe binary in the current working directory.
  * @returns An error if the binary cannot be located, otherwise null.
  */
 func resolveProbePath(unsafe bool) error {
@@ -111,6 +111,9 @@ func resolveProbePath(unsafe bool) error {
 
 	// 1. Priority: Binary bundled alongside the executable
 	if exePath, err := os.Executable(); err == nil {
+		if realExePath, err := filepath.EvalSymlinks(exePath); err == nil {
+			exePath = realExePath
+		}
 		bundledPath := filepath.Join(filepath.Dir(exePath), ooniBin)
 		if path, err := exec.LookPath(bundledPath); err == nil {
 			probePath = path
@@ -131,7 +134,7 @@ func resolveProbePath(unsafe bool) error {
 	// 3. Fallback: Use LookPath to find the binary in the system PATH
 	path, err := exec.LookPath(ooniBin)
 	if err != nil {
-		return fmt.Errorf("ooniprobe binary not found (try --unsafe if it is in your current directory): %w", err)
+		return err
 	}
 	probePath = path
 	return nil
@@ -602,16 +605,13 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
  * consecutive times, it scans every prefix in ips3 and runs OONI probes on
  * unreachable hosts. Otherwise, it repeats the loop indefinitely until interrupted.
  *
+ * @param unsafe Whether to allow searching for the ooniprobe binary in the current working directory.
  * @returns An error if initialization or the fallback scan fails, otherwise nil.
  */
-func run() error {
-	// Enable CWD search to support local development and 'go run' scenarios
-	var unsafePath = flag.Bool("unsafe", false, "allow searching for ooniprobe in the current working directory")
-	flag.Parse()
-
+func run(unsafe bool) error {
 	// Resolve OONI binary once at the start
-	if err := resolveProbePath(*unsafePath); err != nil {
-		return fmt.Errorf("failed to resolve ooniprobe binary: %w", err)
+	if err := resolveProbePath(unsafe); err != nil {
+		return fmt.Errorf("failed to resolve ooniprobe binary (try --unsafe if it is in your current directory): %w", err)
 	}
 
 	// Intercept SIGINT (Ctrl+C) and SIGTERM for clean shutdown and temp directory removal
@@ -802,7 +802,11 @@ func run() error {
  * if an unrecoverable error occurs after deferred cleanup completes.
  */
 func main() {
-	if err := run(); err != nil {
+	// Enable CWD search to support local development and 'go run' scenarios
+	var unsafe = flag.Bool("unsafe", false, "allow searching for ooniprobe in the current working directory")
+	flag.Parse()
+
+	if err := run(*unsafe); err != nil {
 		fmt.Fprintf(os.Stderr, "Fatal error: %v\n", err)
 		os.Exit(1)
 	}
