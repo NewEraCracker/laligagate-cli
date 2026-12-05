@@ -112,18 +112,17 @@ func resolveProbePath(unsafe bool) error {
 	// 1. Priority: Binary bundled alongside the executable
 	if exePath, err := os.Executable(); err == nil {
 		bundledPath := filepath.Join(filepath.Dir(exePath), ooniBin)
-		if info, err := os.Stat(bundledPath); err == nil && !info.IsDir() {
-			probePath = bundledPath
+		if path, err := exec.LookPath(bundledPath); err == nil {
+			probePath = path
 			return nil
 		}
 	}
 
 	// 2. Unsafe Option: Check CWD (useful for 'go run' or local dev)
 	if unsafe {
-		if info, err := os.Stat(ooniBin); err == nil && !info.IsDir() {
-			absPath, err := filepath.Abs(ooniBin)
-			if err == nil {
-				probePath = absPath
+		if absPath, err := filepath.Abs(ooniBin); err == nil {
+			if path, err := exec.LookPath(absPath); err == nil {
+				probePath = path
 				return nil
 			}
 		}
@@ -568,11 +567,6 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 					// Treat only timeouts as blocks; record non-timeout socket errors (e.g., local
 					// network drops) without queuing OONI probes to avoid false positives.
 					// Note: Revisit if ISP middleboxes shift from silent drops to active RSTs/ICMPs.
-					mu.Lock()
-					if firstBatchErr == nil {
-						firstBatchErr = err
-					}
-					mu.Unlock()
 					fmt.Fprintf(os.Stderr, "[%s] Error probing %s: %s\n", timestamp(), ip, classifyNetError(err))
 				}
 			}
