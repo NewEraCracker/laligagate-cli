@@ -604,9 +604,9 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 
 /*
  * run executes the primary monitoring workflow. It probes nine addresses in
- * each of the two base /24 blocks (18 total). On the first address that fails
- * to respond, it scans every prefix in ips3 and runs OONI probes on unreachable
- * hosts. Otherwise, it repeats the loop indefinitely until interrupted.
+ * each of the two base /24 blocks (18 total). When an address times out three
+ * consecutive times, it scans every prefix in ips3 and runs OONI probes on
+ * unreachable hosts. Otherwise, it repeats the loop indefinitely until interrupted.
  *
  * @returns An error if initialization or the fallback scan fails, otherwise nil.
  */
@@ -715,7 +715,6 @@ func run() error {
 
 	const probeTimeout = 650 * time.Millisecond
 	basePrefixes := []string{"188.114.96.", "188.114.97."}
-	consecutiveTimeouts := 0
 
 	for {
 		for _, baseIP := range basePrefixes {
@@ -735,7 +734,6 @@ func run() error {
 				}
 
 				if ok {
-					consecutiveTimeouts = 0
 					fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
 				} else {
 					// Granular Error Reporting: Distinguish timeout from other failures
@@ -749,14 +747,39 @@ func run() error {
 						// branch is only entered when neither port times out. If ISP middleboxes ever
 						// shift from silent packet drops to active TCP RSTs or ICMP unreachables on
 						// both ports simultaneously, this condition will need to be reviewed.
-						consecutiveTimeouts = 0
 						fmt.Fprintf(os.Stderr, "[%s] Error from %s: %s\n", timestamp(), targetIP, classifyNetError(err))
 					} else {
-						consecutiveTimeouts++
-						fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out\n", timestamp(), targetIP)
+						const maxConfirmAttempts = 3
+						confirmed := 1
+						fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out (%d/%d)\n", timestamp(), targetIP, confirmed, maxConfirmAttempts)
 
-						// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
-						if consecutiveTimeouts >= 3 {
+						for confirmed < maxConfirmAttempts && ctx.Err() == nil {
+							if !delay(ctx, 3*time.Second) {
+								fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
+								return nil
+							}
+							ms, retryOK, retryErr := isCloudflareReachable(ctx, targetIP, probeTimeout)
+							if ctx.Err() != nil {
+								fmt.Fprintln(os.Stderr, "\nShutdown requested, exiting cleanly.")
+								return nil
+							}
+							if retryOK {
+								fmt.Fprintf(os.Stderr, "[%s] Reply from: %s in %d ms\n", timestamp(), targetIP, ms)
+								break
+							}
+							if retryErr != nil && !errors.Is(retryErr, context.DeadlineExceeded) {
+								// Treat only timeouts as blocks; record non-timeout socket errors (e.g., local
+								// network drops) without queuing OONI probes to avoid false positives.
+								// Note: Revisit if ISP middleboxes shift from silent drops to active RSTs/ICMPs.
+								fmt.Fprintf(os.Stderr, "[%s] Error from %s: %s\n", timestamp(), targetIP, classifyNetError(retryErr))
+								break
+							}
+							confirmed++
+							fmt.Fprintf(os.Stderr, "[%s] Reply from: %s timed out (%d/%d)\n", timestamp(), targetIP, confirmed, maxConfirmAttempts)
+						}
+
+						if confirmed >= maxConfirmAttempts {
+							// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
 							if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
 								if errors.Is(err, context.Canceled) {
 									fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
