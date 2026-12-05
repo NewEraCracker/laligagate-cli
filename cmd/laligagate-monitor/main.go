@@ -100,7 +100,7 @@ var probePath string
  * If unsafe is true, it also checks the current working directory.
  *
  * @param unsafe Whether to allow searching for the ooniprobe binary in the current working directory.
- * @returns An error if the binary cannot be located, otherwise null.
+ * @returns An error if the binary cannot be located, otherwise nil.
  */
 func resolveProbePath(unsafe bool) error {
 	// On Windows the binary is called ooniprobe.exe, while on all other platforms it's simply ooniprobe
@@ -385,7 +385,13 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 		cmd.Env = env
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		return cmd.Run()
+		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		return nil
 	}
 
 	// Onboard only if config.json does not exist in OONI_HOME
