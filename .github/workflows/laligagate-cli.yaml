@@ -48,13 +48,13 @@ jobs:
           CGO_LDFLAGS: "-lpthread -Wl,--major-os-version,6,--minor-os-version,2,--major-subsystem-version,6,--minor-subsystem-version,2"
           CC: "x86_64-w64-mingw32-gcc"
         run: |
-          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe-windows-amd64.exe ./cmd/ooniprobe
-          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni-windows-amd64.exe ./internal/cmd/miniooni
+          go build -trimpath -buildvcs=false -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/laligagate-monitor.exe ./cmd/laligagate-monitor
+          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
+          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
 
       - uses: actions/upload-artifact@v6
         with:
           name: ooniprobe-windows-amd64
           path: |
-            CLI/ooniprobe-windows-amd64.exe
-            CLI/miniooni-windows-amd64.exe
+            CLI/*.exe
           retention-days: 90
