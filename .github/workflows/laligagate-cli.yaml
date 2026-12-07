@@ -31,6 +31,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: "1.100.1"
           targets: x86_64-pc-windows-gnu
 
       - name: Set Go module version
