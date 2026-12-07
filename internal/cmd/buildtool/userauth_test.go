@@ -18,16 +18,20 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 	}
 	incdir := filepath.Join(faketopdir, "internal", "userauth", "lib", "include")
 	header := filepath.Join(incdir, "ooniprobe_userauth.h")
-	tarball := "v0.1.8.tar.gz"
+	/*
+	tarball := "v0.1.9.tar.gz"
 	srcURL := "https://github.com/ooni/ooniprobe-rs/archive/" + tarball
+	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to resolve Windows build regressions introduced in Rust 1.100.0
+	tarball := "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
+	srcURL := "https://codeload.github.com/ooni/ooniprobe-rs/legacy.tar.gz/" + tarball
 
 	// cbindgen returns the header generation command, which does not vary
 	cbindgen := []string{
 		"cargo", "run", "-p", "cbindgen-gen", "--",
-		"--config", filepath.Join("ooniprobe-ffi", "cbindgen.toml"),
+		"--config", filepath.Join("ooniprobe-passport", "cbindgen.toml"),
 		"--lang", "c",
 		"--output", header,
-		filepath.Join("ooniprobe-ffi", "src", "capi.rs"),
+		filepath.Join("ooniprobe-passport", "src", "capi.rs"),
 	}
 
 	// testspec specifies a test case for this test
@@ -56,7 +60,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Argv: []string{"tar", "-xf", tarball},
 		}, {
 			Env:  []string{},
-			Argv: []string{"cargo", "build", "-p", "ooniprobe-ffi", "--release"},
+			Argv: []string{"cargo", "build", "-p", "ooniprobe-passport", "--release"},
 		}, {
 			Env:  []string{},
 			Argv: []string{"mkdir", "-p", libdir("linux", "x86_64")},
@@ -64,7 +68,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Env: []string{},
 			Argv: []string{
 				"cp",
-				filepath.Join("target", "release", "libuniffi_ooniprobe.a"),
+				filepath.Join("target", "release", "libpassport.a"),
 				libdir("linux", "x86_64"),
 			},
 		}, {
@@ -88,7 +92,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Argv: []string{"tar", "-xf", tarball},
 		}, {
 			Env:  []string{"RUST_LIBC_UNSTABLE_MUSL_V1_2_3=1"},
-			Argv: []string{"cargo", "build", "-p", "ooniprobe-ffi", "--release"},
+			Argv: []string{"cargo", "build", "-p", "ooniprobe-passport", "--release"},
 		}, {
 			Env:  []string{},
 			Argv: []string{"mkdir", "-p", libdir("linux", "x86")},
@@ -96,7 +100,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Env: []string{},
 			Argv: []string{
 				"cp",
-				filepath.Join("target", "release", "libuniffi_ooniprobe.a"),
+				filepath.Join("target", "release", "libpassport.a"),
 				libdir("linux", "x86"),
 			},
 		}, {
@@ -119,7 +123,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Argv: []string{"tar", "-xf", tarball},
 		}, {
 			Env:  []string{"RUST_LIBC_UNSTABLE_MUSL_V1_2_3=1"},
-			Argv: []string{"cargo", "build", "-p", "ooniprobe-ffi", "--release"},
+			Argv: []string{"cargo", "build", "-p", "ooniprobe-passport", "--release"},
 		}, {
 			Env:  []string{},
 			Argv: []string{"mkdir", "-p", libdir("linux", "arm")},
@@ -127,7 +131,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Env: []string{},
 			Argv: []string{
 				"cp",
-				filepath.Join("target", "release", "libuniffi_ooniprobe.a"),
+				filepath.Join("target", "release", "libpassport.a"),
 				libdir("linux", "arm"),
 			},
 		}, {
@@ -160,7 +164,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 				"BINDGEN_EXTRA_CLANG_ARGS=-mlong-double-64",
 			},
 			Argv: []string{
-				"cargo", "build", "-p", "ooniprobe-ffi", "--release",
+				"cargo", "build", "-p", "ooniprobe-passport", "--release",
 				"--target", "i686-pc-windows-gnu",
 			},
 		}, {
@@ -170,7 +174,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Env: []string{},
 			Argv: []string{
 				"cp",
-				filepath.Join("target", "i686-pc-windows-gnu", "release", "libuniffi_ooniprobe.a"),
+				filepath.Join("target", "i686-pc-windows-gnu", "release", "libpassport.a"),
 				libdir("windows", "x86"),
 			},
 		}, {
@@ -197,7 +201,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 		}, {
 			Env: []string{},
 			Argv: []string{
-				"cargo", "build", "-p", "ooniprobe-ffi", "--release",
+				"cargo", "build", "-p", "ooniprobe-passport", "--release",
 				"--target", "aarch64-apple-darwin",
 			},
 		}, {
@@ -207,7 +211,7 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 			Env: []string{},
 			Argv: []string{
 				"cp",
-				filepath.Join("target", "aarch64-apple-darwin", "release", "libuniffi_ooniprobe.a"),
+				filepath.Join("target", "aarch64-apple-darwin", "release", "libpassport.a"),
 				libdir("macos", "aarch64"),
 			},
 		}, {
@@ -267,12 +271,12 @@ func TestUserauthDownloadPrebuilt(t *testing.T) {
 		Env: []string{},
 		Argv: []string{
 			"curl", "-fsSLO",
-			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.8/staticlib.tar.gz",
+			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.9/passport-staticlib.tar.gz",
 		},
 	}, {
 		Env: []string{},
 		Argv: []string{
-			"tar", "-xzf", "staticlib.tar.gz", "-C",
+			"tar", "-xzf", "passport-staticlib.tar.gz", "-C",
 			filepath.Join(faketopdir, "internal", "userauth"),
 		},
 	}}

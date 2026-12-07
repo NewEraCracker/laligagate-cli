@@ -1,12 +1,13 @@
-# Unofficial Go 1.26 custom Windows build of OONI Probe.
-# Cross-compiles ooniprobe.exe and miniooni.exe from Linux into /CLI and uploads them as an artifact.
+# Unofficial Go 1.26 custom Windows x64 (Win 8+ / subsystem 6.2) build of OONI Probe (laligagate-cli).
+# Cross-compiles the Rust userauth staticlib along with laligagate-monitor.exe, ooniprobe.exe,
+# and miniooni.exe from Linux into /CLI, uploading them as a downloadable GitHub Actions artifact.
 
 name: laligagate-cli
 
 on:
   push:
     branches:
-      - "laligagate-cli"
+      - "laligagate-cli*"
   workflow_dispatch:
 
 jobs:
@@ -27,34 +28,40 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: x86_64-pc-windows-gnu
+
       - name: Set Go module version
         run: go mod edit -go=1.26.0 -toolchain=none
 
       - name: Cross-compile userauth
         env:
-          RUSTUP_TOOLCHAIN: "1.99.1"
           USERAUTH_FROM_SOURCE: "1"
           USERAUTH_RUST_TARGET: "x86_64-pc-windows-gnu"
         run: |
           go run ./internal/cmd/buildtool linux userauth
           mv ./internal/userauth/lib/linux ./internal/userauth/lib/windows
-          x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd internal/userauth/lib/windows/x86_64/libuniffi_ooniprobe.a
+          x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd internal/userauth/lib/windows/x86_64/libpassport.a
 
       - name: Build Windows executables
         env:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: "1"
-          CGO_LDFLAGS: "-lpthread"
-          CC: x86_64-w64-mingw32-gcc
+          CGO_CFLAGS: "-D_WIN32_WINNT=0x0602"
+          CGO_LDFLAGS: "-lpthread -Wl,--major-os-version,6,--minor-os-version,2,--major-subsystem-version,6,--minor-subsystem-version,2"
+          CC: "x86_64-w64-mingw32-gcc"
         run: |
-          go build -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe-windows-amd64.exe ./cmd/ooniprobe
-          go build -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni-windows-amd64.exe ./internal/cmd/miniooni
+          go build -trimpath -buildvcs=false -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/laligagate-monitor.exe ./cmd/laligagate-monitor
+          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
+          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
 
       - uses: actions/upload-artifact@v6
         with:
           name: ooniprobe-windows-amd64
           path: |
-            CLI/ooniprobe-windows-amd64.exe
-            CLI/miniooni-windows-amd64.exe
+            CLI/*.exe
           retention-days: 90
