@@ -1,5 +1,6 @@
-# Unofficial Go 1.26 custom Windows build of OONI Probe.
-# Cross-compiles ooniprobe.exe and miniooni.exe from Linux into /CLI and uploads them as an artifact.
+# Unofficial Go 1.26 custom Windows x64 (Win 8+ / subsystem 6.2) build of OONI Probe (laligagate-cli).
+# Cross-compiles the Rust userauth staticlib along with laligagate-monitor.exe, ooniprobe.exe,
+# and miniooni.exe from Linux into /CLI, uploading them as a downloadable GitHub Actions artifact.
 
 name: laligagate-cli
 
@@ -26,6 +27,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
 
       - name: Set Go module version
         run: go mod edit -go=1.26.0 -toolchain=none
