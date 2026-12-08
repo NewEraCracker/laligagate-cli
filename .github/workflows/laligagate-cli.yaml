@@ -15,13 +15,14 @@ jobs:
     runs-on: ubuntu-26.04
     env:
       GOTOOLCHAIN: local
+      GO_VERSION: "1.26.12"
 
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.11"
+          go-version: "1.26"
 
       - name: Install MinGW-w64 cross compiler
         run: |
@@ -36,12 +37,11 @@ jobs:
 
       - name: Bootstrap Go toolchain
         run: |
-          WANT_GO="1.26.12"
           go mod edit -go=1.26.0 -toolchain=none
-          echo "$WANT_GO" > GOVERSION
+          echo "$GO_VERSION" > GOVERSION
 
           # Use a lightweight wrapper if system Go already matches, otherwise bootstrap via go.bash
-          if [ "$(go env GOVERSION)" = "go${WANT_GO}" ]; then
+          if [ "$(go env GOVERSION)" = "go${GO_VERSION}" ]; then
             mkdir -p pkg/gobash
             cat << 'EOF' > pkg/gobash/gobash.exe
           #!/bin/sh
