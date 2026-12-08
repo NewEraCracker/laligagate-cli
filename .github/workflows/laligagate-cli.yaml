@@ -36,9 +36,23 @@ jobs:
 
       - name: Bootstrap Go toolchain
         run: |
+          WANT_GO="1.26.12"
           go mod edit -go=1.26.0 -toolchain=none
-          echo "1.26.12" > GOVERSION
-          ./script/go.bash version
+          echo "$WANT_GO" > GOVERSION
+
+          # Use a lightweight wrapper if system Go already matches, otherwise bootstrap via go.bash
+          if [ "$(go env GOVERSION)" = "go${WANT_GO}" ]; then
+            mkdir -p pkg/gobash
+            cat << 'EOF' > pkg/gobash/gobash.exe
+          #!/bin/sh
+          exec go "$@"
+          EOF
+            chmod +x pkg/gobash/gobash.exe
+          else
+            ./script/go.bash version
+          fi
+
+          # Expose gobash.exe to subsequent workflow steps
           echo "$GITHUB_WORKSPACE/pkg/gobash" >> $GITHUB_PATH
 
       - name: Cross-compile userauth
