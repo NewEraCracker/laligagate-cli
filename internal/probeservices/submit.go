@@ -36,8 +36,7 @@ func (c Client) Submit(ctx context.Context, m *model.Measurement) (string, error
 		return "", err
 	}
 
-	c.Logger.Infof("Measurement URL: https://explorer.ooni.org/m/%s", resp.MeasurementUID)
-
 	m.MeasurementUID = resp.MeasurementUID
+	c.Logger.Infof("Measurement URL: https://explorer.ooni.org/m/%s", resp.MeasurementUID)
 	return resp.MeasurementUID, nil
 }
