@@ -36,7 +36,7 @@ jobs:
 
       - name: Bootstrap Go toolchain
         run: |
-          WANT_GO="1.26.11"
+          WANT_GO="1.26.12"
           go mod edit -go=1.26.0 -toolchain=none
           echo "$WANT_GO" > GOVERSION
 
