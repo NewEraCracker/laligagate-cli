@@ -28,7 +28,6 @@ help:
 #help: sources, which is what we do when publishing.
 userauth:
 	go run ./internal/cmd/buildtool $(shell go env GOOS) userauth
-	./script/libuniffi-strip-llvm-lto.sh
 
 #help:
 #help: The `make CLI/darwin` command builds the ooniprobe and miniooni
