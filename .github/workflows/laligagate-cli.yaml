@@ -34,15 +34,19 @@ jobs:
           toolchain: "1.100.1"
           targets: x86_64-pc-windows-gnu
 
-      - name: Set Go module version
-        run: go mod edit -go=1.26.0 -toolchain=none
+      - name: Bootstrap Go toolchain
+        run: |
+          go mod edit -go=1.26.0 -toolchain=none
+          echo "1.26.12" > GOVERSION
+          ./script/go.bash version
+          echo "$GITHUB_WORKSPACE/pkg/gobash" >> $GITHUB_PATH
 
       - name: Cross-compile userauth
         env:
           USERAUTH_FROM_SOURCE: "1"
           USERAUTH_RUST_TARGET: "x86_64-pc-windows-gnu"
         run: |
-          go run ./internal/cmd/buildtool linux userauth
+          gobash.exe run ./internal/cmd/buildtool linux userauth
           mv ./internal/userauth/lib/linux ./internal/userauth/lib/windows
           x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd internal/userauth/lib/windows/x86_64/libpassport.a
 
@@ -55,9 +59,9 @@ jobs:
           CGO_LDFLAGS: "-lpthread -Wl,--major-os-version,6,--minor-os-version,2,--major-subsystem-version,6,--minor-subsystem-version,2"
           CC: "x86_64-w64-mingw32-gcc"
         run: |
-          go build -trimpath -buildvcs=false -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/laligagate-monitor.exe ./cmd/laligagate-monitor
-          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
-          go build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
+          gobash.exe build -trimpath -buildvcs=false -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/laligagate-monitor.exe ./cmd/laligagate-monitor
+          gobash.exe build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
+          gobash.exe build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
 
       - uses: actions/upload-artifact@v6
         with:
