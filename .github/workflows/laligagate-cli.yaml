@@ -40,6 +40,7 @@ jobs:
           go mod edit -go=1.26.0 -toolchain=none
           echo "$WANT_GO" > GOVERSION
 
+          # Use a lightweight wrapper if system Go already matches, otherwise bootstrap via go.bash
           if [ "$(go env GOVERSION)" = "go${WANT_GO}" ]; then
             mkdir -p pkg/gobash
             cat << 'EOF' > pkg/gobash/gobash.exe
@@ -51,6 +52,7 @@ jobs:
             ./script/go.bash version
           fi
 
+          # Expose gobash.exe to subsequent workflow steps
           echo "$GITHUB_WORKSPACE/pkg/gobash" >> $GITHUB_PATH
 
       - name: Cross-compile userauth
