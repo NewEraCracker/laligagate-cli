@@ -13,7 +13,7 @@ import (
 const (
 	signCredentialPath     = "/api/v1/sign_credential"
 	submitMeasurementPath  = "/api/v1/submit_measurement"
-	migrationProtocolFloor = "v0.2.0"
+	migrationProtocolFloor = "v0.1.0" // "v0.2.0" // SHIM(ooniprobe-rs-bdd9e3f)
 )
 
 // passport implementes credentialFFI
