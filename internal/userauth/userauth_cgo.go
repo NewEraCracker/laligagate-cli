@@ -204,7 +204,6 @@ func ProbeID(credentialB64, probeASN, probeCC string) (string, error) {
 
 // MigrateCredential migrates a legacy credential to cmz 0.4 format.
 func MigrateCredential(credentialB64, publicParams string) (string, error) {
-	/* // SHIM(ooniprobe-rs-bdd9e3f)
 	cCredential := C.CString(credentialB64)
 	defer C.free(unsafe.Pointer(cCredential))
 
@@ -229,8 +228,6 @@ func MigrateCredential(credentialB64, publicParams string) (string, error) {
 		return "", errors.New("userauth: migrate returned an empty credential")
 	}
 	return result.Credential, nil
-	*/
-	return "", ErrUnavailable
 }
 
 // ProtocolVersion returns the ooniauth protocol version.
