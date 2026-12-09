@@ -1,6 +1,21 @@
-# Unofficial Go 1.26 custom Windows x64 (Win 8+ / subsystem 6.2) build of OONI Probe (laligagate-cli).
+# Unofficial Go 1.27 custom Windows x64 (Win 8+ / subsystem 6.2) build of OONI Probe (laligagate-cli).
 # Cross-compiles the Rust userauth staticlib along with laligagate-monitor.exe, ooniprobe.exe,
 # and miniooni.exe from Linux into /CLI, uploading them as a downloadable GitHub Actions artifact.
+#
+# Windows 8/8.1 (NT 6.2) Compatibility & Go Toolchain Notes:
+# - Runtime API Compatibility (Go 1.26 & 1.27): Per XTLS/go-win7 diffs (go-1-26.diff & go-1-27.diff),
+#   the only legacy incompatibilities in Go 1.26 and 1.27 involve Windows 7-specific gaps (ProcessPrng
+#   in bcryptprimitives.dll, RtlGetCurrentPeb, and legacy console handle duplication), all of which are
+#   natively supported on Windows 8+.
+# - PE Header Version Timeline: Upstream Go 1.26 still defaults to stamping PE headers as NT 6.1 (Win 7),
+#   whereas Go 1.27 raises PeMinimumTargetMajorVersion to NT 10.0 (Win 10) by default (when using an
+#   external linker with Binutils 2.45+). Passing --major-os-version,6,--minor-os-version,2 and
+#   --major-subsystem-version,6,--minor-subsystem-version,2 via CGO_LDFLAGS explicitly stamps NT 6.2
+#   (Win 8) on both Go 1.26 and Go 1.27, overriding Go's default linker flags.
+# - Go 1.28+ Hard Cutoff: Upstream development (per XTLS/go-win7 patchmaster/go-master.diff) introduces
+#   unconditional Windows 10+ runtime calls such as QueryInterruptTimePrecise (causing startup throws on
+#   NT < 10.0). Therefore, Go 1.27 is the final upstream Go toolchain capable of targeting Windows 8/8.1
+#   using PE header overrides alone without patching the Go runtime.
 
 name: laligagate-cli
 
@@ -15,14 +30,13 @@ jobs:
     runs-on: ubuntu-26.04
     env:
       GOTOOLCHAIN: local
-      GO_VERSION: "1.26.12"
 
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26"
+          go-version: "1.27"
 
       - name: Install MinGW-w64 cross compiler
         run: |
@@ -37,8 +51,7 @@ jobs:
 
       - name: Bootstrap Go toolchain
         run: |
-          go mod edit -go=1.26.0 -toolchain=none
-          echo "$GO_VERSION" > GOVERSION
+          GO_VERSION=$(tr -d '\r\n' < GOVERSION)
 
           # Use a lightweight wrapper if system Go already matches, otherwise bootstrap via go.bash
           if [ "$(go env GOVERSION)" = "go${GO_VERSION}" ]; then
@@ -73,9 +86,9 @@ jobs:
           CGO_LDFLAGS: "-lpthread -Wl,--major-os-version,6,--minor-os-version,2,--major-subsystem-version,6,--minor-subsystem-version,2"
           CC: "x86_64-w64-mingw32-gcc"
         run: |
-          gobash.exe build -trimpath -buildvcs=false -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/laligagate-monitor.exe ./cmd/laligagate-monitor
-          gobash.exe build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
-          gobash.exe build -trimpath -buildvcs=false -tags="goexperiment.jsonv2" -v -ldflags="-s -w -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
+          gobash.exe build -trimpath -buildvcs=false -v -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/laligagate-monitor.exe ./cmd/laligagate-monitor
+          gobash.exe build -trimpath -buildvcs=false -v -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
+          gobash.exe build -trimpath -buildvcs=false -v -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
 
       - uses: actions/upload-artifact@v6
         with:
