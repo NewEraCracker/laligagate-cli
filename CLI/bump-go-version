@@ -1,0 +1,28 @@
+#!/bin/bash
+
+set -euo pipefail
+
+printf "reading go.mod... "
+if [[ ! -f go.mod ]]; then
+	echo "not found"
+	exit 1
+fi
+
+EXPECTED_GOLANG_VERSION=$(awk '
+	$1 == "go"        { gv = $2 }
+	$1 == "toolchain" { tv = $2; sub(/^go/, "", tv) }
+	END {
+		v = (tv != "" ? tv : gv)
+		if (v != "") print v
+	}
+' go.mod)
+
+if [[ -z $EXPECTED_GOLANG_VERSION ]]; then
+	echo "FATAL: no go or toolchain directive found in go.mod"
+	exit 1
+fi
+echo "go$EXPECTED_GOLANG_VERSION"
+
+printf "updating GOVERSION... "
+echo "$EXPECTED_GOLANG_VERSION" > GOVERSION
+echo "done"
