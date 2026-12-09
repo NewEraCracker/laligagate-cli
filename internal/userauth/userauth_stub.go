@@ -20,13 +20,3 @@ func Submit(url, content, probeCC, probeASN, proxy, userAgent string, timeout fl
 func ProbeID(credentialB64, probeASN, probeCC string) (string, error) {
 	return "", ErrUnavailable
 }
-
-// MigrateCredential is unavailable without cgo.
-func MigrateCredential(credentialB64, publicParams string) (string, error) {
-	return "", ErrUnavailable
-}
-
-// ProtocolVersion is unavailable without cgo.
-func ProtocolVersion() (string, error) {
-	return "", ErrUnavailable
-}
