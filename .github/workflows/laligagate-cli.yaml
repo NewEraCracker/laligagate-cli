@@ -36,7 +36,7 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version-file: GOVERSION
 
       - name: Install MinGW-w64 cross compiler
         run: |
