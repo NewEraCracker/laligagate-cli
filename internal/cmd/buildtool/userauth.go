@@ -33,7 +33,7 @@ const (
 
 	// userauthVersion is the ooniprobe-rs release we use for BOTH the from-source
 	// build and the prebuilt bundle download.
-	userauthVersion = "0.1.9-alpha" // SHIM(ooniprobe-rs-bdd9e3f)
+	userauthVersion = "0.1.9-alpha" // SHIM(ooniprobe-rs-bdd9e3f): Pinned to `-alpha` to avoid userauth v2 protocol
 
 	// userauthSourceSHA256 pins the source tarball for userauthVersion.
 	//
