@@ -18,12 +18,8 @@ func TestUserauthBuildStaticlib(t *testing.T) {
 	}
 	incdir := filepath.Join(faketopdir, "internal", "userauth", "lib", "include")
 	header := filepath.Join(incdir, "ooniprobe_userauth.h")
-	/* // SHIM(ooniprobe-rs-bdd9e3f)
 	tarball := "v0.1.9.tar.gz"
 	srcURL := "https://github.com/ooni/ooniprobe-rs/archive/" + tarball
-	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to avoid userauth v2 protocol mismatch prior to backend deployment
-	tarball := "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
-	srcURL := "https://codeload.github.com/ooni/ooniprobe-rs/legacy.tar.gz/" + tarball
 
 	// cbindgen returns the header generation command, which does not vary
 	cbindgen := []string{
@@ -270,8 +266,8 @@ func TestUserauthDownloadPrebuilt(t *testing.T) {
 	expect := []buildtooltest.ExecExpectations{{
 		Env: []string{},
 		Argv: []string{
-			"curl", "-fsSLO", // SHIM(ooniprobe-rs-bdd9e3f): Pinned to `-alpha` to avoid userauth v2 protocol
-			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.9-alpha/passport-staticlib.tar.gz",
+			"curl", "-fsSLO",
+			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.9/passport-staticlib.tar.gz",
 		},
 	}, {
 		Env: []string{},

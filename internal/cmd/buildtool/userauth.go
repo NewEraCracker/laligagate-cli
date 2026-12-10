@@ -33,7 +33,7 @@ const (
 
 	// userauthVersion is the ooniprobe-rs release we use for BOTH the from-source
 	// build and the prebuilt bundle download.
-	userauthVersion = "0.1.9-alpha" // SHIM(ooniprobe-rs-bdd9e3f): Pinned to `-alpha` to avoid userauth v2 protocol
+	userauthVersion = "0.1.9"
 
 	// userauthSourceSHA256 pins the source tarball for userauthVersion.
 	//
@@ -42,7 +42,7 @@ const (
 	// (which pins nothing) and forget that the from-source path also
 	// needs its hash updated to match, since the mismatch only surfaces
 	// when someone actually builds with USERAUTH_FROM_SOURCE=1.
-	// userauthSourceSHA256 = "fa71b05eaa729fd7b995362c23691986d700145e09b96ff72975b9e0847f1575"
+	userauthSourceSHA256 = "fa71b05eaa729fd7b995362c23691986d700145e09b96ff72975b9e0847f1575"
 
 	// userauthFromSourceEnv, when set to "1", makes the userauth subcommand build the
 	// staticlib from source instead of downloading the prebuilt bundle.
@@ -148,23 +148,11 @@ func userauthBuildStaticlib(deps buildtoolmodel.Dependencies, goos, goarch strin
 	restore := cdepsMustChdir(work)
 	defer restore()
 
-	/* // SHIM(ooniprobe-rs-bdd9e3f)
 	tarball := "v" + userauthVersion + ".tar.gz"
 	cdepsMustFetch("https://github.com/ooni/ooniprobe-rs/archive/" + tarball)
 	deps.VerifySHA256(userauthSourceSHA256, tarball) // must be mockable
 	must.Run(log.Log, "tar", "-xf", tarball)
 	_ = deps.MustChdir("ooniprobe-rs-" + userauthVersion) // must be mockable
-	*/ // Hotfix: Pinned to commit bdd9e3f (2026-11-29) to avoid userauth v2 protocol mismatch prior to backend deployment
-	const (
-		commitHash = "bdd9e3fb5175b63f3cc68450deb96cfbd360be2a"
-		sha256     = "40ad63c65efdb9cf572c86c55fbd90200e2043c026e3c1d4d50bd85a9d940485"
-		dirName    = "ooni-ooniprobe-rs-bdd9e3f"
-	)
-	tarball := commitHash
-	cdepsMustFetch("https://codeload.github.com/ooni/ooniprobe-rs/legacy.tar.gz/" + tarball)
-	deps.VerifySHA256(sha256, tarball)
-	must.Run(log.Log, "tar", "-xf", tarball)
-	_ = deps.MustChdir(dirName)
 
 	rustTarget := userauthRustTarget(goos, goarch)
 	libdir := filepath.Join("target", "release")
