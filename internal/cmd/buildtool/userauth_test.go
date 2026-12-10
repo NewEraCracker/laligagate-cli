@@ -270,8 +270,8 @@ func TestUserauthDownloadPrebuilt(t *testing.T) {
 	expect := []buildtooltest.ExecExpectations{{
 		Env: []string{},
 		Argv: []string{
-			"curl", "-fsSLO", // SHIM(ooniprobe-rs-bdd9e3f): Pinned to `-alpha` to avoid userauth v2 protocol
-			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.9-alpha/passport-staticlib.tar.gz",
+			"curl", "-fsSLO",
+			"https://github.com/ooni/ooniprobe-rs/releases/download/v0.1.9/passport-staticlib.tar.gz",
 		},
 	}, {
 		Env: []string{},

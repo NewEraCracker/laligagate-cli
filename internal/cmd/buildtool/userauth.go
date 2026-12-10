@@ -33,7 +33,7 @@ const (
 
 	// userauthVersion is the ooniprobe-rs release we use for BOTH the from-source
 	// build and the prebuilt bundle download.
-	userauthVersion = "0.1.9-alpha" // SHIM(ooniprobe-rs-bdd9e3f): Pinned to `-alpha` to avoid userauth v2 protocol
+	userauthVersion = "0.1.9"
 
 	// userauthSourceSHA256 pins the source tarball for userauthVersion.
 	//
@@ -42,7 +42,7 @@ const (
 	// (which pins nothing) and forget that the from-source path also
 	// needs its hash updated to match, since the mismatch only surfaces
 	// when someone actually builds with USERAUTH_FROM_SOURCE=1.
-	// userauthSourceSHA256 = "fa71b05eaa729fd7b995362c23691986d700145e09b96ff72975b9e0847f1575"
+	userauthSourceSHA256 = "fa71b05eaa729fd7b995362c23691986d700145e09b96ff72975b9e0847f1575"
 
 	// userauthFromSourceEnv, when set to "1", makes the userauth subcommand build the
 	// staticlib from source instead of downloading the prebuilt bundle.
