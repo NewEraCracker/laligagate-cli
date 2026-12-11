@@ -35,7 +35,7 @@ jobs:
       - name: Install MinGW-w64 cross compiler
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix nasm
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix nasm
 
       - uses: actions/checkout@v6
 
