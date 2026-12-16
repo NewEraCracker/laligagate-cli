@@ -591,10 +591,11 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 	defer removeDir(dir)
 
 	// LIFO defer order: save updated userauth.state first, then remove temp dir
-	tempState := filepath.Join(dir, "engine", "userauth.state")
 	useCreds := stateFile != ""
 
 	if useCreds {
+		tempState := filepath.Join(dir, "engine", "userauth.state")
+
 		defer func() {
 			if _, err := os.Stat(tempState); err == nil {
 				if saveErr := copyFileAtomic(tempState, stateFile); saveErr != nil {
