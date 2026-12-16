@@ -59,6 +59,8 @@
  * - Concurrency Tuning: Fallback probes run with two parallel workers.
  *
  * Logic & Features
+ * - Credential Persistence: Optional `--state-file` flag preserves OONI's
+ *   `engine/userauth.state` across runs via atomic file replacement.
  * - Intelligent Sorting: Targets are sorted with IPv4 addresses first,
  *   numerically, followed by hostnames, lexicographically.
  * - Input Sanitization: Hostnames are filtered to safe characters before
@@ -186,7 +188,10 @@ func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, t
 	if err != nil {
 		return 0, false, err
 	}
-	conn.Close()
+
+	// The dial succeeded, so the host is reachable. A close error on a
+	// connection we no longer need does not change that result.
+	_ = conn.Close()
 
 	rtt := max(1, time.Since(startedAt).Milliseconds())
 	return rtt, true, nil
@@ -340,6 +345,52 @@ func classifyNetError(err error) string {
 }
 
 /*
+ * copyFileAtomic copies src to dst via a temporary file and atomic rename,
+ * creating parent directories if needed.
+ *
+ * @param src Path to the source file.
+ * @param dst Path to the destination file.
+ * @returns An error if reading, writing, or renaming fails, otherwise nil.
+ */
+func copyFileAtomic(src, dst string) (err error) {
+	// #nosec G304 -- src is operator-supplied via -state-file or derived from it, never remote input
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	// CreateTemp makes a unique file (0600) in the same directory, so the
+	// rename stays on one filesystem and concurrent writers don't collide.
+	tmp, err := os.CreateTemp(dir, filepath.Base(dst)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpName) // best-effort cleanup on any failure
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dst)
+}
+
+/*
  * removeDir removes a directory and all its contents, issuing a follow-up os.Remove
  * to work around a legacy Windows quirk where the empty root directory can remain.
  *
@@ -370,9 +421,10 @@ var unsafeHostChars = regexp.MustCompile(`[^a-zA-Z0-9.:_-]`)
  * @param ctx Context used to cancel the OONI runs.
  * @param hosts Hosts to test; unsafe characters are removed.
  * @param dirParam The OONI home directory, or empty to create a temporary one.
+ * @param useCreds Whether to omit `--no-creds` so OONI uses persisted credentials.
  * @returns An error if an OONI run or directory operation failed, otherwise nil.
  */
-func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
+func runOoniBatch(ctx context.Context, hosts []string, dirParam string, useCreds bool) error {
 	if len(hosts) == 0 {
 		return nil
 	}
@@ -395,6 +447,9 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 	)
 
 	run := func(args ...string) error {
+		// #nosec G204 -- probePath is resolved at startup from a trusted location.
+		// Arguments are passed as argv entries without a shell, and host values are
+		// sanitized and prefixed with "--input=" so they cannot be parsed as flags.
 		cmd := exec.CommandContext(ctx, probePath, args...)
 		cmd.Env = env
 		cmd.Stdout = os.Stdout
@@ -415,6 +470,11 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 		}
 	}
 
+	baseArgs := []string{"--batch", "run", "websites"}
+	if !useCreds {
+		baseArgs = append(baseArgs, "--no-creds")
+	}
+
 	var currentBatch []string
 	for _, host := range hosts {
 		if ctx.Err() != nil {
@@ -426,7 +486,7 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 
 		// Process in chunks of 80 to prevent exceeding the maximum command-line argument length
 		if len(currentBatch) >= 80 {
-			args := append([]string{"--batch", "run", "websites", "--no-creds"}, currentBatch...)
+			args := append(slices.Clone(baseArgs), currentBatch...)
 			if err := run(args...); err != nil {
 				return err
 			}
@@ -435,7 +495,7 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string) error {
 	}
 
 	if len(currentBatch) > 0 {
-		args := append([]string{"--batch", "run", "websites", "--no-creds"}, currentBatch...)
+		args := append(slices.Clone(baseArgs), currentBatch...)
 		if err := run(args...); err != nil {
 			return err
 		}
@@ -548,15 +608,37 @@ func timestamp() string {
  * @param prefixes List of /24 prefixes to scan.
  * @param blacklist Addresses to skip.
  * @param timeout Timeout per port attempt.
+ * @param stateFile Optional path to persist OONI's `userauth.state` file across runs.
  * @returns An error if the scan was canceled or failed, otherwise nil.
  */
-func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[string]struct{}, timeout time.Duration) error {
+func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[string]struct{}, timeout time.Duration, stateFile string) error {
 	dir, err := os.MkdirTemp("", "ooni-")
 	if err != nil {
 		return err
 	}
 	// Guaranteed cleanup even if Ctrl+C interrupts execution
 	defer removeDir(dir)
+
+	// LIFO defer order: save updated userauth.state first, then remove temp dir
+	useCreds := stateFile != ""
+
+	if useCreds {
+		tempState := filepath.Join(dir, "engine", "userauth.state")
+
+		if err := copyFileAtomic(stateFile, tempState); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("failed to restore userauth state: %w", err)
+			}
+			// First run: no state yet, the engine will create it.
+		}
+
+		// Only save back once the restore step has succeeded.
+		defer func() {
+			if err := copyFileAtomic(tempState, stateFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(os.Stderr, "[%s] Warning: failed to save userauth state: %v\n", timestamp(), err)
+			}
+		}()
+	}
 
 	octets := make([]int, 256)
 	for i := range 256 {
@@ -602,7 +684,7 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 
 		if len(addresses) > 0 {
 			slices.SortFunc(addresses, sortFunction)
-			if err := runOoniBatch(ctx, addresses, dir); err != nil && !errors.Is(err, context.Canceled) {
+			if err := runOoniBatch(ctx, addresses, dir, useCreds); err != nil && !errors.Is(err, context.Canceled) {
 				if firstBatchErr == nil {
 					firstBatchErr = err
 				}
@@ -626,9 +708,10 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
  * unreachable hosts. Otherwise, it repeats the loop indefinitely until interrupted.
  *
  * @param unsafe Whether to allow searching for the ooniprobe binary in the current working directory.
+ * @param stateFile Optional path to persist OONI's `userauth.state` file across runs.
  * @returns An error if initialization or the fallback scan fails, otherwise nil.
  */
-func run(unsafe bool) error {
+func run(unsafe bool, stateFile string) error {
 	// Resolve OONI binary once at the start
 	if err := resolveProbePath(unsafe); err != nil {
 		return fmt.Errorf("failed to resolve ooniprobe binary (try --unsafe if it is in your current directory): %w", err)
@@ -767,7 +850,7 @@ func run(unsafe bool) error {
 
 							if attempt >= maxConfirmAttempts {
 								// No reply: scan every prefix in ips3 and run OONI probes on each unreachable host
-								if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout); err != nil {
+								if err := runFallbackScan(ctx, ips3, blacklist, probeTimeout, stateFile); err != nil {
 									if errors.Is(err, context.Canceled) {
 										fmt.Fprintln(os.Stderr, "\nFallback scan interrupted, temporary files cleaned up.")
 										return nil
@@ -802,9 +885,10 @@ func run(unsafe bool) error {
 func main() {
 	// Enable CWD search to support local development and 'go run' scenarios
 	var unsafe = flag.Bool("unsafe", false, "allow searching for ooniprobe in the current working directory")
+	var stateFile = flag.String("state-file", "", "path to persist OONI userauth.state across runs (enables anonymous credentials)")
 	flag.Parse()
 
-	if err := run(*unsafe); err != nil {
+	if err := run(*unsafe, *stateFile); err != nil {
 		fmt.Fprintf(os.Stderr, "Fatal error: %v\n", err)
 		os.Exit(1)
 	}
