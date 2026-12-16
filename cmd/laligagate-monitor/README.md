@@ -9,6 +9,23 @@ Monitors TCP connectivity to specific Cloudflare IPv4 addresses on ports `8880` 
   * The current working directory (with `--unsafe`)
   * Your system `PATH`
 
+## Usage
+
+```bash
+laligagate-monitor [options]
+```
+
+### Options
+
+* **`--state-file <path>`**: Path to persist OONI's anonymous credential state (`engine/userauth.state`) across runs. When set, `--no-creds` is omitted so OONI Probe reuses and matures the same anonymous credential across scans while keeping the rest of `OONI_HOME` ephemeral.
+* **`--unsafe`**: Allow searching for the `ooniprobe` binary in the current working directory (useful for local development or `go run`).
+
+### Example
+
+```bash
+laligagate-monitor --state-file userauth.state
+```
+
 ## Workflow
 
 1. **Continuous Monitoring:** Monitors the first nine addresses of `188.114.96.0/24` and `188.114.97.0/24`.
@@ -35,6 +52,7 @@ Intended for non-exploitative reachability measurement in line with Cloudflare's
 * **Concurrency Tuning:** Fallback probes run with two parallel workers.
 
 ### Logic & Features
+* **Credential Persistence:** Optional `--state-file` flag preserves OONI's `engine/userauth.state` across runs via atomic file replacement.
 * **Intelligent Sorting:** Targets are sorted with IPv4 addresses first (numerically), followed by hostnames (lexicographically).
 * **Input Sanitization:** Hostnames are filtered to safe characters before being passed to the OONI CLI.
 * **Robust Cleanup:** Temporary directories are removed on normal exit and on interrupt (`Ctrl+C` or `SIGTERM`).
