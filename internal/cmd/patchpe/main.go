@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 const (
@@ -197,12 +199,19 @@ func downgradePE(filePath string, target versionPair, keepBackup bool) error {
 }
 
 func parseVersion(s string) (versionPair, error) {
-	var v versionPair
-	n, err := fmt.Sscanf(s, "%d.%d", &v.Major, &v.Minor)
-	if err != nil || n != 2 {
-		return v, fmt.Errorf("version must be in the form major.minor, got %q", s)
+	majorStr, minorStr, ok := strings.Cut(s, ".")
+	if !ok || majorStr == "" || minorStr == "" {
+		return versionPair{}, fmt.Errorf("version must be in the form major.minor, got %q", s)
 	}
-	return v, nil
+	major, err := strconv.ParseUint(majorStr, 10, 4)
+	if err != nil {
+		return versionPair{}, fmt.Errorf("major version must be 0-15 in %q: %w", s, err)
+	}
+	minor, err := strconv.ParseUint(minorStr, 10, 4)
+	if err != nil {
+		return versionPair{}, fmt.Errorf("minor version must be 0-15 in %q: %w", s, err)
+	}
+	return versionPair{Major: uint16(major), Minor: uint16(minor)}, nil
 }
 
 func main() {
