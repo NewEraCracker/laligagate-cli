@@ -188,7 +188,10 @@ func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, t
 	if err != nil {
 		return 0, false, err
 	}
-	conn.Close()
+
+	// The dial succeeded, so the host is reachable. A close error on a
+	// connection we no longer need does not change that result.
+	_ = conn.Close()
 
 	rtt := max(1, time.Since(startedAt).Milliseconds())
 	return rtt, true, nil
@@ -349,19 +352,42 @@ func classifyNetError(err error) string {
  * @param dst Path to the destination file.
  * @returns An error if reading, writing, or renaming fails, otherwise nil.
  */
-func copyFileAtomic(src, dst string) error {
+func copyFileAtomic(src, dst string) (err error) {
+	// #nosec G304 -- src is operator-supplied via -state-file or derived from it, never remote input
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+
+	// CreateTemp makes a unique file (0600) in the same directory, so the
+	// rename stays on one filesystem and concurrent writers don't collide.
+	tmp, err := os.CreateTemp(dir, filepath.Base(dst)+".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	tmpName := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpName) // best-effort cleanup on any failure
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dst)
 }
 
 /*
@@ -421,6 +447,9 @@ func runOoniBatch(ctx context.Context, hosts []string, dirParam string, useCreds
 	)
 
 	run := func(args ...string) error {
+		// #nosec G204 -- probePath is resolved at startup from a trusted location.
+		// Arguments are passed as argv entries without a shell, and host values are
+		// sanitized and prefixed with "--input=" so they cannot be parsed as flags.
 		cmd := exec.CommandContext(ctx, probePath, args...)
 		cmd.Env = env
 		cmd.Stdout = os.Stdout
@@ -596,13 +625,11 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 	if useCreds {
 		tempState := filepath.Join(dir, "engine", "userauth.state")
 
-		defer func() {
-			if _, err := os.Stat(tempState); err == nil {
-				if saveErr := copyFileAtomic(tempState, stateFile); saveErr != nil {
-					fmt.Fprintf(os.Stderr, "[%s] Warning: failed to save userauth state: %v\n", timestamp(), saveErr)
-				}
-			}
-		}()
+		// Discard any leftover from a previous crashed run so it can't be
+		// saved back over the real state.
+		if err := os.Remove(tempState); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to clear stale userauth state: %w", err)
+		}
 
 		if _, err := os.Stat(stateFile); err == nil {
 			if err := copyFileAtomic(stateFile, tempState); err != nil {
@@ -611,6 +638,15 @@ func runFallbackScan(ctx context.Context, prefixes []string, blacklist map[strin
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("failed to inspect userauth state file: %w", err)
 		}
+
+		// Only save back once the restore step has succeeded.
+		defer func() {
+			if _, err := os.Stat(tempState); err == nil {
+				if saveErr := copyFileAtomic(tempState, stateFile); saveErr != nil {
+					fmt.Fprintf(os.Stderr, "[%s] Warning: failed to save userauth state: %v\n", timestamp(), saveErr)
+				}
+			}
+		}()
 	}
 
 	octets := make([]int, 256)
