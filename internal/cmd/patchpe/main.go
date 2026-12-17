@@ -21,7 +21,7 @@ const (
 	// Offsets relative to the start of the Optional Header
 	offOSVersion    = 40 // MajorOperatingSystemVersion (uint16) + MinorOperatingSystemVersion (uint16)
 	offSubsystemVer = 48 // MajorSubsystemVersion (uint16) + MinorSubsystemVersion (uint16)
-	offCheckSum     = 64 // CheckSum (uint32) — same offset in PE32 and PE32+
+	offCheckSum     = 64 // CheckSum (uint32); same offset in PE32 and PE32+
 
 	optMagicPE32     = 0x10B
 	optMagicPE32Plus = 0x20B
@@ -207,6 +207,12 @@ func backupFile(path string) (string, error) {
 		_ = dst.Close()
 		_ = os.Remove(backupPath)
 		return "", fmt.Errorf("copying to backup: %w", err)
+	}
+
+	if err := dst.Sync(); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(backupPath)
+		return "", fmt.Errorf("syncing backup: %w", err)
 	}
 
 	if err := dst.Close(); err != nil {

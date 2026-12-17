@@ -18,6 +18,8 @@ laligagate-monitor [options]
 ### Options
 
 * **`--state-file <path>`**: Path to persist OONI's anonymous credential state (`engine/userauth.state`) across runs. When set, `--no-creds` is omitted so OONI Probe reuses and matures the same anonymous credential across scans while keeping the rest of `OONI_HOME` ephemeral.
+  * **Permissions:** The parent directory must be writable by the user running the monitor (created automatically with mode `0700` if it does not exist; state files are written with mode `0600`).
+  * **Symlinks:** Updates use atomic temporary-file replacement (`rename`), so passing a symlink path will replace the symlink itself with a regular file rather than writing through to its target.
 * **`--unsafe`**: Allow searching for the `ooniprobe` binary in the current working directory (useful for local development or `go run`).
 
 ### Example

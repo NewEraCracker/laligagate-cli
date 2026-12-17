@@ -353,7 +353,7 @@ func classifyNetError(err error) string {
  * @returns An error if reading, writing, or renaming fails, otherwise nil.
  */
 func copyFileAtomic(src, dst string) (err error) {
-	// #nosec G304 -- src is operator-supplied via -state-file or derived from it, never remote input
+	// #nosec G304 -- src is operator-supplied via --state-file or derived from it, never remote input
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
