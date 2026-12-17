@@ -19,8 +19,9 @@ const (
 	peSigSize      = 4
 
 	// Offsets relative to the start of the Optional Header
-	offOSVersion    = 40 // MajorOperatingSystemVersion
-	offSubsystemVer = 48 // MajorSubsystemVersion
+	offOSVersion    = 40 // MajorOperatingSystemVersion (uint16) + MinorOperatingSystemVersion (uint16)
+	offSubsystemVer = 48 // MajorSubsystemVersion (uint16) + MinorSubsystemVersion (uint16)
+	offCheckSum     = 64 // CheckSum (uint32) — same offset in PE32 and PE32+
 
 	optMagicPE32     = 0x10B
 	optMagicPE32Plus = 0x20B
@@ -94,6 +95,93 @@ func readVersions(f *os.File, layout *peLayout) (osVer, subsysVer versionPair, e
 	return
 }
 
+func readCheckSum(f *os.File, layout *peLayout) (uint32, error) {
+	var buf [4]byte
+	if _, err := f.ReadAt(buf[:], layout.optHeaderOffset+offCheckSum); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint32(buf[:]), nil
+}
+
+// calculatePEChecksum computes the standard Windows PE header checksum
+// (equivalent to Win32 CheckSumMappedFile).
+func calculatePEChecksum(f *os.File, checksumOffset int64) (uint32, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	fileSize := info.Size()
+
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0, err
+	}
+
+	var sum uint32
+	var offset int64
+	var oddByte byte
+	hasOddByte := false
+	buf := make([]byte, 64*1024)
+
+	for {
+		n, readErr := f.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+
+			// Zero out any bytes overlapping the 4-byte CheckSum field
+			for bIdx := range 4 {
+				targetPos := checksumOffset + int64(bIdx)
+				if targetPos >= offset && targetPos < offset+int64(n) {
+					chunk[targetPos-offset] = 0
+				}
+			}
+
+			// If the previous chunk had a trailing odd byte, pair it with chunk[0]
+			if hasOddByte {
+				word := uint32(oddByte) | (uint32(chunk[0]) << 8)
+				sum += word
+				sum = (sum & 0xFFFF) + (sum >> 16)
+				chunk = chunk[1:]
+				hasOddByte = false
+			}
+
+			// Sum all complete 16-bit little-endian words
+			i := 0
+			for ; i+1 < len(chunk); i += 2 {
+				word := uint32(binary.LittleEndian.Uint16(chunk[i : i+2]))
+				sum += word
+				sum = (sum & 0xFFFF) + (sum >> 16)
+			}
+
+			// Save any trailing odd byte for the next chunk (or EOF)
+			if i < len(chunk) {
+				oddByte = chunk[i]
+				hasOddByte = true
+			}
+
+			offset += int64(n)
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return 0, readErr
+		}
+	}
+
+	// Flush trailing odd byte if the total file size is odd
+	if hasOddByte {
+		sum += uint32(oddByte)
+		sum = (sum & 0xFFFF) + (sum >> 16)
+	}
+
+	// Final carry fold and add 32-bit file size
+	sum = (sum & 0xFFFF) + (sum >> 16)
+	sum = (sum & 0xFFFF) + (sum >> 16)
+
+	// #nosec G115 -- PE checksum uses the 32-bit file size; truncation is intentional
+	return sum + uint32(fileSize), nil
+}
+
 func backupFile(path string) (string, error) {
 	backupPath := path + ".bak"
 
@@ -128,7 +216,7 @@ func backupFile(path string) (string, error) {
 	return backupPath, nil
 }
 
-func downgradePE(filePath string, target versionPair, keepBackup bool) error {
+func downgradePE(filePath string, target versionPair, keepBackup bool, checksumOnly bool) error {
 	// Parse with debug/pe first to confirm the file is a valid PE image
 	pf, err := pe.Open(filePath)
 	if err != nil {
@@ -154,8 +242,14 @@ func downgradePE(filePath string, target versionPair, keepBackup bool) error {
 	if err != nil {
 		return fmt.Errorf("reading current versions: %w", err)
 	}
+	oldCheckSum, err := readCheckSum(f, layout)
+	if err != nil {
+		return fmt.Errorf("reading current checksum: %w", err)
+	}
+
 	fmt.Printf("Current OS version:        %s\n", oldOS)
 	fmt.Printf("Current subsystem version: %s\n", oldSubsys)
+	fmt.Printf("Current PE checksum:       0x%08X\n", oldCheckSum)
 
 	if keepBackup {
 		bak, err := backupFile(filePath)
@@ -165,16 +259,30 @@ func downgradePE(filePath string, target versionPair, keepBackup bool) error {
 		fmt.Printf("Backup written to %s\n", bak)
 	}
 
-	// Build the 4-byte pattern: major then minor, both little-endian uint16
-	patch := make([]byte, 4)
-	binary.LittleEndian.PutUint16(patch[0:2], target.Major)
-	binary.LittleEndian.PutUint16(patch[2:4], target.Minor)
+	if !checksumOnly {
+		// Build the 4-byte pattern: major then minor, both little-endian uint16
+		patch := make([]byte, 4)
+		binary.LittleEndian.PutUint16(patch[0:2], target.Major)
+		binary.LittleEndian.PutUint16(patch[2:4], target.Minor)
 
-	if _, err := f.WriteAt(patch, layout.optHeaderOffset+offOSVersion); err != nil {
-		return fmt.Errorf("failed writing OS version: %w", err)
+		if _, err := f.WriteAt(patch, layout.optHeaderOffset+offOSVersion); err != nil {
+			return fmt.Errorf("failed writing OS version: %w", err)
+		}
+		if _, err := f.WriteAt(patch, layout.optHeaderOffset+offSubsystemVer); err != nil {
+			return fmt.Errorf("failed writing subsystem version: %w", err)
+		}
 	}
-	if _, err := f.WriteAt(patch, layout.optHeaderOffset+offSubsystemVer); err != nil {
-		return fmt.Errorf("failed writing subsystem version: %w", err)
+
+	// Recalculate and write updated PE CheckSum
+	checksumOff := layout.optHeaderOffset + offCheckSum
+	newCheckSum, err := calculatePEChecksum(f, checksumOff)
+	if err != nil {
+		return fmt.Errorf("calculating PE checksum: %w", err)
+	}
+	var sumBuf [4]byte
+	binary.LittleEndian.PutUint32(sumBuf[:], newCheckSum)
+	if _, err := f.WriteAt(sumBuf[:], checksumOff); err != nil {
+		return fmt.Errorf("failed writing PE checksum: %w", err)
 	}
 
 	if err := f.Sync(); err != nil {
@@ -186,15 +294,25 @@ func downgradePE(filePath string, target versionPair, keepBackup bool) error {
 	if err != nil {
 		return fmt.Errorf("verifying write: %w", err)
 	}
-	if newOS != target {
-		return fmt.Errorf("OS version verification failed: got %s, want %s", newOS, target)
+	verifiedSum, err := readCheckSum(f, layout)
+	if err != nil {
+		return fmt.Errorf("verifying checksum: %w", err)
 	}
-	if newSubsys != target {
-		return fmt.Errorf("subsystem version verification failed: got %s, want %s", newSubsys, target)
+	if !checksumOnly {
+		if newOS != target {
+			return fmt.Errorf("OS version verification failed: got %s, want %s", newOS, target)
+		}
+		if newSubsys != target {
+			return fmt.Errorf("subsystem version verification failed: got %s, want %s", newSubsys, target)
+		}
+	}
+	if verifiedSum != newCheckSum {
+		return fmt.Errorf("PE checksum verification failed: got 0x%08X, want 0x%08X", verifiedSum, newCheckSum)
 	}
 
 	fmt.Printf("New OS version:            %s\n", newOS)
 	fmt.Printf("New subsystem version:     %s\n", newSubsys)
+	fmt.Printf("New PE checksum:           0x%08X\n", verifiedSum)
 	return nil
 }
 
@@ -216,6 +334,7 @@ func parseVersion(s string) (versionPair, error) {
 
 func main() {
 	versionFlag := flag.String("version", "6.2", "target version as major.minor")
+	checksumOnly := flag.Bool("checksum-only", false, "only recalculate the PE checksum, leaving version fields unchanged")
 	noBackup := flag.Bool("no-backup", false, "skip creating a .bak copy of the original file")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <file.exe>\n", filepath.Base(os.Args[0]))
@@ -228,15 +347,32 @@ func main() {
 		os.Exit(2)
 	}
 
+	// Reject an explicit -version in checksum-only mode, since it has no effect there
+	versionSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "version" {
+			versionSet = true
+		}
+	})
+	if *checksumOnly && versionSet {
+		fmt.Fprintln(os.Stderr, "Error: -version cannot be used with -checksum-only")
+		os.Exit(2)
+	}
+
 	target, err := parseVersion(*versionFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(2)
 	}
 
-	if err := downgradePE(flag.Arg(0), target, !*noBackup); err != nil {
+	if err := downgradePE(flag.Arg(0), target, !*noBackup, *checksumOnly); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Successfully patched %s to %s\n", flag.Arg(0), target)
+
+	if *checksumOnly {
+		fmt.Printf("Successfully recalculated checksum for %s\n", flag.Arg(0))
+	} else {
+		fmt.Printf("Successfully patched %s to %s\n", flag.Arg(0), target)
+	}
 }
