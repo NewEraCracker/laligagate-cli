@@ -316,8 +316,10 @@ func downgradePE(filePath string, target versionPair, keepBackup bool, checksumO
 		return fmt.Errorf("PE checksum verification failed: got 0x%08X, want 0x%08X", verifiedSum, newCheckSum)
 	}
 
-	fmt.Printf("New OS version:            %s\n", newOS)
-	fmt.Printf("New subsystem version:     %s\n", newSubsys)
+	if !checksumOnly {
+		fmt.Printf("New OS version:            %s\n", newOS)
+		fmt.Printf("New subsystem version:     %s\n", newSubsys)
+	}
 	fmt.Printf("New PE checksum:           0x%08X\n", verifiedSum)
 	return nil
 }

@@ -21,6 +21,7 @@ patchpe [flags] <file>
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-version` | `6.2` | Target version in `major.minor` form |
+| `-checksum-only` | `false` | Only recalculate the PE checksum, leaving version fields unchanged |
 | `-no-backup` | `false` | Skip creating a `.bak` copy of the original file |
 
 ### Examples
