@@ -156,6 +156,8 @@ func calculatePEChecksum(f *os.File, checksumOffset int64) (uint32, error) {
 	// Final carry fold and add 32-bit file size
 	sum = (sum & 0xFFFF) + (sum >> 16)
 	sum = (sum & 0xFFFF) + (sum >> 16)
+
+	// #nosec G115 -- PE checksum uses the 32-bit file size; truncation is intentional
 	return sum + uint32(fileSize), nil
 }
 
