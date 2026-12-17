@@ -90,6 +90,12 @@ jobs:
           gobash.exe build -trimpath -buildvcs=false -v -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/ooniprobe.exe ./cmd/ooniprobe
           gobash.exe build -trimpath -buildvcs=false -v -ldflags="-s -w -linkmode=external -extldflags=-static" -o CLI/miniooni.exe ./internal/cmd/miniooni
 
+      - name: Fix PE checksums
+        run: |
+          for exe in CLI/*.exe; do
+            gobash.exe run ./internal/cmd/patchpe -checksum-only -no-backup "$exe"
+          done
+
       - uses: actions/upload-artifact@v6
         with:
           name: ooniprobe-windows-amd64
