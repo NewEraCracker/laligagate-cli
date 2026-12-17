@@ -118,31 +118,46 @@ func calculatePEChecksum(f *os.File, checksumOffset int64) (uint32, error) {
 
 	var sum uint32
 	var offset int64
+	var oddByte byte
+	hasOddByte := false
 	buf := make([]byte, 64*1024)
 
 	for {
 		n, readErr := f.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
+
+			// Zero out any bytes overlapping the 4-byte CheckSum field
+			for bIdx := 0; bIdx < 4; bIdx++ {
+				targetPos := checksumOffset + int64(bIdx)
+				if targetPos >= offset && targetPos < offset+int64(n) {
+					chunk[targetPos-offset] = 0
+				}
+			}
+
+			// If the previous chunk had a trailing odd byte, pair it with chunk[0]
+			if hasOddByte {
+				word := uint32(oddByte) | (uint32(chunk[0]) << 8)
+				sum += word
+				sum = (sum & 0xFFFF) + (sum >> 16)
+				chunk = chunk[1:]
+				hasOddByte = false
+			}
+
+			// Sum all complete 16-bit little-endian words
 			i := 0
 			for ; i+1 < len(chunk); i += 2 {
-				pos := offset + int64(i)
-				// Skip the 4-byte CheckSum field itself (two 16-bit words)
-				if pos == checksumOffset || pos == checksumOffset+2 {
-					continue
-				}
 				word := uint32(binary.LittleEndian.Uint16(chunk[i : i+2]))
 				sum += word
 				sum = (sum & 0xFFFF) + (sum >> 16)
 			}
-			// Handle trailing odd byte if file length is not 2-byte aligned
+
+			// Save any trailing odd byte for the next chunk (or EOF)
 			if i < len(chunk) {
-				pos := offset + int64(i)
-				if pos != checksumOffset && pos != checksumOffset+2 {
-					sum += uint32(chunk[i])
-					sum = (sum & 0xFFFF) + (sum >> 16)
-				}
+				oddByte = chunk[i]
+				hasOddByte = true
 			}
+
 			offset += int64(n)
 		}
 		if readErr == io.EOF {
@@ -151,6 +166,12 @@ func calculatePEChecksum(f *os.File, checksumOffset int64) (uint32, error) {
 		if readErr != nil {
 			return 0, readErr
 		}
+	}
+
+	// Flush trailing odd byte if the total file size is odd
+	if hasOddByte {
+		sum += uint32(oddByte)
+		sum = (sum & 0xFFFF) + (sum >> 16)
 	}
 
 	// Final carry fold and add 32-bit file size
