@@ -4,7 +4,7 @@ A small Go tool that rewrites the OS and subsystem version fields in a Windows P
 
 ## Requirements
 
-- Go 1.18 or newer
+- Go 1.22 or newer
 
 ## Build
 

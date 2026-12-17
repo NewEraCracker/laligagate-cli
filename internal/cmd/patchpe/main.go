@@ -128,7 +128,7 @@ func calculatePEChecksum(f *os.File, checksumOffset int64) (uint32, error) {
 			chunk := buf[:n]
 
 			// Zero out any bytes overlapping the 4-byte CheckSum field
-			for bIdx := 0; bIdx < 4; bIdx++ {
+			for bIdx := range 4 {
 				targetPos := checksumOffset + int64(bIdx)
 				if targetPos >= offset && targetPos < offset+int64(n) {
 					chunk[targetPos-offset] = 0
