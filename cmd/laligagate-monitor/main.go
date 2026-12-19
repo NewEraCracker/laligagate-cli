@@ -188,12 +188,12 @@ func isCloudflareReachableImpl(ctx context.Context, hostname string, port int, t
 	if err != nil {
 		return 0, false, err
 	}
+	rtt := max(1, time.Since(startedAt).Milliseconds())
 
 	// The dial succeeded, so the host is reachable. A close error on a
 	// connection we no longer need does not change that result.
 	_ = conn.Close()
 
-	rtt := max(1, time.Since(startedAt).Milliseconds())
 	return rtt, true, nil
 }
 
@@ -776,10 +776,12 @@ func run(unsafe bool, stateFile string) error {
 		"141.101.90",
 		"162.159.138",
 		"162.159.140",
+		"162.159.143",
 		"172.64.66",
 		"172.64.145-151",
 		"172.64.190",
 		"172.66.0-1",
+		"172.66.3",
 		"172.66.40-47",
 		"172.66.132",
 		"172.66.140",
